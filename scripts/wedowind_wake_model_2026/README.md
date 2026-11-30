@@ -198,8 +198,7 @@ You predict every minute, but only some are scored. A minute is scored for power
 
 A T03 → T07 minute is scored for the LiDAR as well when both measured LOS values exist. You can work out the
 upstream turbine's part of this from your inputs. The downstream turbine's part and the LiDAR's availability you
-cannot, so the exact set of scored minutes is not published: about three quarters of all minutes are scored for
-power and about half of the T03 → T07 minutes for the LiDAR.
+cannot, so the set of scored minutes is not published.
 
 For each scored minute:
 

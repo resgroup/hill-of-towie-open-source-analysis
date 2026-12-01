@@ -10,7 +10,7 @@ from dotenv import find_dotenv, load_dotenv
 logger = logging.getLogger(__name__)
 
 REPO_ROOT = Path(__file__).parents[2]
-REPO_NAME = REPO_ROOT.stem
+REPO_NAME = "hill-of-towie-open-source-analysis"
 
 
 @cache

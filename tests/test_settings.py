@@ -212,3 +212,8 @@ class TestDirectoryGetters:
         assert f"Data directory is {data_dir}" in caplog.text
         assert f"Cache directory is {cache_dir}" in caplog.text
         assert home.is_dir()
+
+
+def test_default_folder_name_does_not_depend_on_where_the_package_is_installed() -> None:
+    """Installed from a wheel the package sits in ``site-packages``, so the name must not come from its path."""
+    assert settings.REPO_NAME == "hill-of-towie-open-source-analysis"

@@ -12,7 +12,7 @@ from pathlib import Path
 import pandas as pd
 
 from hot_open.settings import get_filestore_dir
-from hot_open.wake_model_challenge.minute_data import load_period_fl_df, make_minute_df, normal_minutes
+from hot_open.wake_model_challenge.minute_data import load_period_fl_df, make_minute_df
 from hot_open.wake_model_challenge.scoring import (
     DOWNSTREAM_NORMAL_COL,
     DOWNSTREAM_POWER_COL,
@@ -43,8 +43,6 @@ def _truth_for_period(
     wtgs = [pair.upstream, pair.downstream]
     fl_df = load_period_fl_df(wtgs, start=start, end_excl=end_excl, fastlog_dirs=fastlog_dirs)
     minute_df = make_minute_df(fl_df, free_stream_wtg=pair.upstream, wtgs=wtgs)
-    for wtg in wtgs:
-        minute_df[f"{wtg}_normal"] = normal_minutes(pd.DataFrame(fl_df[wtg]), wtg=wtg)
 
     index = pd.date_range(start, end_excl, freq="1min", inclusive="left", name=TIMESTAMP_COL)
     truth = pd.DataFrame(

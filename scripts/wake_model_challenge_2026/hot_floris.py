@@ -31,17 +31,13 @@ import pandas as pd
 from floris import FlorisModel, TimeSeries
 from scipy.optimize import brentq
 
-from hot_open.fastlog_helpers import load_hot_fl_data
 from hot_open.settings import get_filestore_dir
 from hot_open.wake_model_challenge.layout import local_east_north
 from hot_open.wake_model_challenge.minute_data import (
     FREE_STREAM_COLS,
     RATED_POWER_KW,
-    TI_WINDOW,
     TOGGLE_COL,
-    WD_COL,
-    YAW_POS_COL,
-    check_data_present,
+    load_period_fl_df,
     make_minute_df,
 )
 
@@ -177,17 +173,10 @@ def fit_toggle_off_k(*, minute_df: pd.DataFrame, fmodel: FlorisModel, turbine_na
 
 
 def load_minute_df() -> pd.DataFrame:
-    """Load the 1 Hz fastlog for ``WTGS`` and return the minute DataFrame for the slide-12 window."""
-    # padded so the TI windows and direction gap fill at the window edges see data either side
-    load_start, load_end_excl = WINDOW_START - TI_WINDOW, WINDOW_END_EXCL + TI_WINDOW
-    fl_df = load_hot_fl_data(
-        data_dir=get_filestore_dir(),
-        wtg_numbers=[int(wtg[1:]) for wtg in WTGS],
-        start_dt=load_start,
-        end_dt_excl=load_end_excl,
-        extra_tags=[TOGGLE_COL, WD_COL, YAW_POS_COL],
+    """Load the 1 Hz fastlog for ``WTGS`` and return the minute DataFrame for the ``WINDOW_START`` window."""
+    fl_df = load_period_fl_df(
+        WTGS, start=WINDOW_START, end_excl=WINDOW_END_EXCL, fastlog_dirs=[get_filestore_dir()], extra_tags=[TOGGLE_COL]
     )
-    check_data_present(fl_df, wtgs=WTGS, start_dt=load_start, end_dt_excl=load_end_excl)
     minute_df = make_minute_df(fl_df, free_stream_wtg=FREE_STREAM_WTG, wtgs=WTGS)
     return minute_df.loc[(minute_df.index >= WINDOW_START) & (minute_df.index < WINDOW_END_EXCL)]
 

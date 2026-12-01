@@ -8,8 +8,8 @@ from floris import FlorisModel
 
 from hot_open.wake_model_challenge.minute_data import (
     ACT_LIMIT_COL,
-    GEN_STATE_COL,
     POWER_COL,
+    POWER_RED_COL,
     TOGGLE_COL,
     WD_COL,
     YAW_POS_COL,
@@ -89,7 +89,7 @@ def test_filter_minutes_applies_each_selection_criterion() -> None:
 
     fl_df.loc[second_in(1), ("T03", TOGGLE_COL)] = 1.0  # one toggle-on second
     fl_df.loc[second_in(2), ("T07", TOGGLE_COL)] = np.nan  # toggle state missing for a second
-    fl_df.loc[second_in(3), ("T07", GEN_STATE_COL)] = "GeneratOut"  # off grid for a second
+    fl_df.loc[second_in(3), ("T07", POWER_RED_COL)] = 1.0  # reducing power for a second
     fl_df.loc[second_in(4), ("T01", ACT_LIMIT_COL)] = 2000.0  # curtailed for a second
     fl_df.loc[second_in(5), ("T03", POWER_COL)] = -5.0  # not producing for a second
     minute_wd = {6: 192.2, 7: 191.8, 8: 223.8, 9: 224.2}

@@ -134,7 +134,7 @@ you will compute for the scoring days.
 | `computed_driver_pre_processed_yaw_direction_true_degrees` | Measured yaw direction (where the rotor faces), true north. | yes |
 | `Wtc_TDI_ActLimit_Power` | Active power limit, kW. 2,300 or more when the turbine is not limited. | yes |
 | `Wtc_TDI_PowerRed_PowerRed` | 1 while the turbine is reducing power, else 0. | yes |
-| `Wtc_TDI_GenState_GenState` | Generator state; `LargeOnGrd` in normal production. Not used by the scorer. | yes |
+| `Wtc_TDI_GenState_GenState` | Generator state; `LargeOnGrd` in normal production. Not used by the scorer or by `make_minute_df`. | yes |
 | `computed_core_post_processed_core_wake_steering_offset_degrees` | Wake steering yaw offset the controller computes. Positive is counter-clockwise seen from above. Zero when it wants no steering. It is computed on toggle-off minutes too, but only acted on when the toggle is on. | no |
 | `computed_driver_post_processed_yaw_target_degrees` | Yaw target including steering. In the turbine's own north frame, not true north. | no |
 | `computed_driver_post_processed_toggle_state` | 1 when the DY controller is in charge, 0 when it is not. | no |

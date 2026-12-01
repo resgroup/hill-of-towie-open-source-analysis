@@ -255,3 +255,19 @@ def test_scoring_minute_df_has_one_row_per_submission_minute(tmp_path: Path, mon
     assert minute_df.loc[~t07_rows, "T07_power"].isna().all()
     assert minute_df["ws_raw"].notna().all()
     assert pd.Timedelta(0) < PAD
+
+
+def test_make_minute_df_normal_flag_is_the_scorers() -> None:
+    """There is one normal-operation rule: the minute table's flag must be ``normal_minutes``, T11's rule included."""
+    fl_df = one_hz_fl_df(wtgs=["T11", "T14"], start=WINDOW_START, n_minutes=3)
+    fl_df[("T11", ACT_LIMIT_COL)] = 800.0 + MIN_ACT_LIMIT_HEADROOM_KW
+    fl_df.loc[WINDOW_START + pd.Timedelta(minutes=1, seconds=30), ("T14", POWER_RED_COL)] = 1.0
+    fl_df[("T14", "GenState_GenState")] = "SmallOnGrd"
+
+    minute_df = unpadded(make_minute_df(fl_df, free_stream_wtg="T11", wtgs=["T11", "T14"]), fl_df=fl_df)
+
+    assert minute_df["T11_normal"].tolist() == [True, True, True]
+    assert minute_df["T14_normal"].tolist() == [True, False, True]
+    for wtg in ("T11", "T14"):
+        expected = unpadded(normal_minutes(pd.DataFrame(fl_df[wtg]), wtg=wtg).to_frame(), fl_df=fl_df)[0]
+        assert minute_df[f"{wtg}_normal"].tolist() == expected.tolist()

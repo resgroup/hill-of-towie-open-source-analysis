@@ -5,7 +5,6 @@ import pytest
 pytest.importorskip("floris")
 
 from floris import FlorisModel
-from geographiclib.geodesic import Geodesic
 
 from hot_open.wedowind.minute_data import (
     ACT_LIMIT_COL,
@@ -25,7 +24,6 @@ from scripts.wedowind_wake_model_2026.hot_floris import (
     filter_minutes,
     fit_ws_scale,
     load_hot_floris_model,
-    local_east_north,
     run_floris,
     yaw_angles_for,
 )
@@ -44,18 +42,6 @@ def _t03_t07_metadata() -> pd.DataFrame:
             "Longitude": [T03_LAT_LON[1], T07_LAT_LON[1]],
         }
     )
-
-
-def test_local_east_north_keeps_t03_to_t07_distance_and_bearing() -> None:
-    """The layout must place T07 about 389 m from T03 at a bearing of about 29 deg, as on the ground."""
-    x, y = local_east_north(latitudes=[T03_LAT_LON[0], T07_LAT_LON[0]], longitudes=[T03_LAT_LON[1], T07_LAT_LON[1]])
-    dx, dy = x[1] - x[0], y[1] - y[0]
-    geodesic = Geodesic.WGS84.Inverse(*T03_LAT_LON, *T07_LAT_LON)
-
-    assert np.hypot(dx, dy) == pytest.approx(geodesic["s12"], abs=0.1)
-    assert np.degrees(np.arctan2(dx, dy)) % 360 == pytest.approx(geodesic["azi1"] % 360, abs=0.01)
-    assert np.hypot(dx, dy) == pytest.approx(389, abs=5)
-    assert np.degrees(np.arctan2(dx, dy)) % 360 == pytest.approx(29, abs=2)
 
 
 def test_public_model_runs_and_waked_turbine_produces_less() -> None:

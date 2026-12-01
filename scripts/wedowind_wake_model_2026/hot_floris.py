@@ -25,11 +25,11 @@ import numpy as np
 import numpy.typing as npt
 import pandas as pd
 from floris import FlorisModel, TimeSeries
-from geographiclib.geodesic import Geodesic
 from scipy.optimize import brentq
 
 from hot_open.fastlog_helpers import load_hot_fl_data
 from hot_open.settings import get_filestore_dir
+from hot_open.wedowind.layout import local_east_north
 from hot_open.wedowind.minute_data import (
     FREE_STREAM_COLS,
     RATED_POWER_KW,
@@ -59,27 +59,6 @@ WINDOW_END_EXCL = pd.Timestamp("2026-02-20 04:20", tz="UTC")
 STEERING_SECTOR_DEG = (192.0, 224.0)
 WIND_SHEAR = 0.12
 K_BOUNDS = (0.7, 1.3)
-
-
-def local_east_north(
-    *, latitudes: npt.ArrayLike, longitudes: npt.ArrayLike
-) -> tuple[npt.NDArray[np.float64], npt.NDArray[np.float64]]:
-    """Return east and north coordinates in metres, with the minimum easting and northing at 0.
-
-    Points are placed by their WGS84 geodesic distance and bearing from the centroid of all points
-    (an azimuthal equidistant projection), so north is true north.
-    """
-    # Vendored from wind-up v1 (wind_up.geodesy.local_east_north); import it once wind-up v1 is released.
-    lats = np.asarray(latitudes, dtype=float)
-    lons = np.asarray(longitudes, dtype=float)
-    centroid = (float(lats.mean()), float(lons.mean()))
-    east = np.empty(len(lats))
-    north = np.empty(len(lats))
-    for i, (lat, lon) in enumerate(zip(lats, lons, strict=True)):
-        result = Geodesic.WGS84.Inverse(centroid[0], centroid[1], lat, lon)
-        east[i] = result["s12"] * np.sin(np.radians(result["azi1"]))
-        north[i] = result["s12"] * np.cos(np.radians(result["azi1"]))
-    return east - east.min(), north - north.min()
 
 
 def load_hot_floris_model(metadata_df: pd.DataFrame) -> tuple[FlorisModel, list[str]]:

@@ -4,7 +4,7 @@ The truth has one row per submission minute with the columns ``scoring.TRUTH_COL
 turbine's consensus wind direction, nacelle wind speed and power, both turbines' normal-operation flags, the
 downstream turbine's power and, for the LiDAR pair, the ZXTM 126 m hub-height Left and Right LOS minute means.
 Direction, speed and power are as ``hot_open.wedowind.minute_data.make_minute_df`` with the upstream turbine as the
-free stream; LOS minute means as ``zxtm_probes.zxtm_minute_means``.
+free stream; LOS minute means as ``hot_open.wedowind.zxtm.zxtm_minute_means``.
 
 A turbine operates normally in a minute (``normal_minutes``) when it makes power every second and is never known to
 be power limited: its power reduction flag ``PowerRed_PowerRed`` set, or ``ActLimit_Power`` below rated or, for
@@ -42,7 +42,6 @@ from pathlib import Path
 
 import pandas as pd
 
-from hot_open.lidar_helpers import load_zx_lidar_fl_data
 from hot_open.settings import get_data_dir, get_filestore_dir, get_out_dir
 from hot_open.wedowind.minute_data import load_period_fl_df, make_minute_df, normal_minutes
 from hot_open.wedowind.scoring import (
@@ -60,12 +59,10 @@ from hot_open.wedowind.scoring import (
     TurbinePair,
     submission_timestamps,
 )
+from hot_open.wedowind.zxtm import HUB_HEIGHT_M, LOS_RANGE_M, load_zxtm_minute_df
 from scripts.logger import setup_logger
-from scripts.wedowind_wake_model_2026.zxtm_probes import HUB_HEIGHT_M, ZXTM_UNIT_ID, zxtm_minute_means
 
 logger = logging.getLogger(__name__)
-
-LOS_RANGE_M = 126.0
 
 
 def truth_for_period(
@@ -98,13 +95,7 @@ def truth_for_period(
     ).reindex(index)
     truth[PAIR_COL] = pair.name
     if pair.lidar:
-        zx_df = load_zx_lidar_fl_data(
-            data_dir=lidar_dir, lidar_unit_id=ZXTM_UNIT_ID, start_dt=start, end_dt_excl=end_excl, remove_bad_values=True
-        )
-        if zx_df.empty:
-            msg = f"no ZXTM {ZXTM_UNIT_ID} fastlog data from {start} to {end_excl}"
-            raise ValueError(msg)
-        los = zxtm_minute_means(zx_df)
+        los = load_zxtm_minute_df(start_dt=start, end_dt_excl=end_excl, lidar_dir=lidar_dir)
         truth[LEFT_LOS_COL] = los[(LOS_RANGE_M, HUB_HEIGHT_M, "Left")].reindex(index)
         truth[RIGHT_LOS_COL] = los[(LOS_RANGE_M, HUB_HEIGHT_M, "Right")].reindex(index)
     return truth

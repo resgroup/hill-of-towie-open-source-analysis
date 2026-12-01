@@ -9,7 +9,7 @@ For every scoring period it uses only the upstream turbine's fastlog, as a parti
   pass the published scoring filter on the upstream turbine;
 - the downstream power is FLORIS's power for the pair's downstream turbine;
 - for T03 -> T07, the ZXTM LOS speeds are FLORIS sampled at the 126 m range, 59 m segment height Left and Right
-  probes (``zxtm_probes.py``). T07's yaw position is not known on scoring days, so the ZXTM is assumed to point
+  probes (``hot_open.wedowind.zxtm``). T07's yaw position is not known on scoring days, so the ZXTM is assumed to point
   into T03's wind direction.
 
 Minutes with a missing input are filled from their neighbours (zero for a missing yaw misalignment), because a
@@ -50,6 +50,7 @@ from hot_open.wedowind.scoring import (
     submission_template,
     validate_submission,
 )
+from hot_open.wedowind.zxtm import HUB_HEIGHT_M, LOS_RANGE_M
 from scripts.logger import setup_logger
 from scripts.wedowind_wake_model_2026.hot_floris import (
     fit_ws_scale,
@@ -57,8 +58,7 @@ from scripts.wedowind_wake_model_2026.hot_floris import (
     run_floris_minutes,
     yaw_angles_for,
 )
-from scripts.wedowind_wake_model_2026.make_scoring_truth import LOS_RANGE_M
-from scripts.wedowind_wake_model_2026.zxtm_probes import HUB_HEIGHT_M, modelled_los_minutes
+from scripts.wedowind_wake_model_2026.zxtm_probes import modelled_los_minutes
 
 logger = logging.getLogger(__name__)
 

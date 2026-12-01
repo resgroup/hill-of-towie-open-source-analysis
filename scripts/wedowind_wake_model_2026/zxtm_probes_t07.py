@@ -2,7 +2,7 @@
 
 The model, free stream, ``k`` and T03 yaw are as in ``toggle_on_t07.py``; see ``hot_floris.py``. FLORIS is
 sampled at the ZXTM probes, which follow T07's measured yaw position, and projected onto the beams; the
-ZXTM geometry is in ``zxtm_probes.py``. FLORIS also runs with zero yaw to show the modelled steering
+ZXTM geometry is in ``hot_open.wedowind.zxtm``. FLORIS also runs with zero yaw to show the modelled steering
 effect. Profiles and metrics only use probe-minutes with a measurement.
 
 Run with ``uv sync --group wedowind`` first.
@@ -23,6 +23,15 @@ from matplotlib.colors import Normalize
 
 from hot_open.settings import get_out_dir
 from hot_open.unpack import unpack_local_meta_data
+from hot_open.wedowind.zxtm import (
+    HALF_ANGLE_DEG,
+    HUB_HEIGHT_M,
+    PROBE_RANGES_M,
+    SIDES,
+    left_minus_right,
+    load_zxtm_minute_df,
+    probe_points,
+)
 from scripts.logger import setup_logger
 from scripts.wedowind_wake_model_2026.hot_floris import (
     FREE_STREAM_COLS,
@@ -37,16 +46,7 @@ from scripts.wedowind_wake_model_2026.hot_floris import (
     shade_toggle_on,
     yaw_angles_for,
 )
-from scripts.wedowind_wake_model_2026.zxtm_probes import (
-    HALF_ANGLE_DEG,
-    HUB_HEIGHT_M,
-    PROBE_RANGES_M,
-    SIDES,
-    left_minus_right,
-    load_zxtm_minute_df,
-    modelled_los_minutes,
-    probe_points,
-)
+from scripts.wedowind_wake_model_2026.zxtm_probes import modelled_los_minutes
 
 logger = logging.getLogger(__name__)
 

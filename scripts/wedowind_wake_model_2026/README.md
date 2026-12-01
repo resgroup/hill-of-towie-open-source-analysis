@@ -142,7 +142,9 @@ is all you have on scoring days. `hot_floris.make_minute_df` computes a per-minu
 
 The ZXTM is a continuous-wave LiDAR on T07's nacelle. It scans a cone of 15° half-angle around T07's rotor axis
 and turns with the nacelle, so where it looks depends on T07's yaw direction, which you do not have on scoring
-days. Geometry, as confirmed by ZX Lidars and coded in `zxtm_probes.py`:
+days. T07's yaw direction will not be released for the scoring days, so you have to assume where the ZXTM points;
+the example assumes T07 faces T03's wind direction. Geometry, as confirmed by ZX Lidars and coded in
+`zxtm_probes.py`:
 
 - The cone axis is horizontal (the instrument corrects for tilt and roll) and starts at the optical head, 3.2 m
   above hub height and 0.8 m behind the rotor plane.

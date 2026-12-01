@@ -204,7 +204,7 @@ def validate_submission(submission: pd.DataFrame) -> pd.DataFrame:
         )
         raise ValueError(msg)
     pairs = submission[PAIR_COL].astype(str).set_axis(timestamps).reindex(expected)
-    wrong_pair = pairs.ne(expected_pairs.to_numpy())
+    wrong_pair = pd.Series(pairs.to_numpy() != expected_pairs.to_numpy(), index=pairs.index)
     if wrong_pair.any():
         msg = (
             f"submission has {wrong_pair.sum()} minutes with the wrong pair, e.g. {pairs[wrong_pair].iloc[0]!r} "

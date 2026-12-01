@@ -30,6 +30,7 @@ from hot_open.wake_model_challenge.scoring import (
     WS_RANGE_MS,
     read_submission,
     score_submission,
+    score_training,
     scored_minutes,
     submission_pairs,
     submission_template,
@@ -426,3 +427,65 @@ def test_score_needs_truth_and_submission_pairs_to_agree() -> None:
     truth.loc[truth.index[0], PAIR_COL] = "T11->T14"
     with pytest.raises(ValueError, match="pairs differ"):
         score_submission(validate_submission(_perfect_submission()), truth)
+
+
+def _training_truth() -> pd.DataFrame:
+    """Ten scored T03 -> T07 minutes on a training day: power 700 of 1000, L-R of +20 % (L 11, R 9)."""
+    index = pd.date_range("2026-02-20 00:00", periods=10, freq="1min", tz="UTC", name=TIMESTAMP_COL)
+    pair = PAIRS_BY_NAME[LIDAR_PAIR]
+    return pd.DataFrame(
+        {
+            PAIR_COL: pair.name,
+            UPSTREAM_WD_COL: sum(pair.wd_range_deg) / 2,
+            UPSTREAM_WS_COL: 9.0,
+            UPSTREAM_POWER_COL: 1000.0,
+            UPSTREAM_NORMAL_COL: True,
+            DOWNSTREAM_NORMAL_COL: True,
+            DOWNSTREAM_POWER_COL: 700.0,
+            LEFT_LOS_COL: 11.0,
+            RIGHT_LOS_COL: 9.0,
+        },
+        index=index,
+    )
+
+
+def _training_predictions(truth: pd.DataFrame) -> pd.DataFrame:
+    return pd.DataFrame({DOWNSTREAM_POWER_COL: 800.0, LEFT_LOS_COL: 10.0, RIGHT_LOS_COL: 10.0}, index=truth.index)
+
+
+def test_score_training_returns_the_terms_present_without_an_overall_score() -> None:
+    """One pair on a training period gives its power term and the L-R term, computed as in the real score."""
+    truth = _training_truth()
+    truth.loc[truth.index[0], UPSTREAM_NORMAL_COL] = False
+
+    terms = score_training(_training_predictions(truth), truth)
+
+    assert terms == {
+        "power_rmse_T03": pytest.approx(0.1),
+        "power_minutes_T03": 9,
+        "lr_rmse_pct_points": pytest.approx(20.0),
+        "lidar_minutes": 9,
+    }
+
+
+def test_score_training_ignores_missing_predictions_only_on_unscored_minutes() -> None:
+    """A gap in the predictions is fine where the minute is not scored and an error where it is."""
+    truth = _training_truth()
+    truth.loc[truth.index[0], UPSTREAM_NORMAL_COL] = False
+    predictions = _training_predictions(truth)
+    predictions.loc[truth.index[0], DOWNSTREAM_POWER_COL] = np.nan
+
+    assert score_training(predictions, truth)["power_minutes_T03"] == 9
+
+    predictions.loc[truth.index[1], LEFT_LOS_COL] = np.nan
+    with pytest.raises(ValueError, match="missing on 1 scored minutes"):
+        score_training(predictions, truth)
+
+
+def test_score_training_raises_when_nothing_is_scored() -> None:
+    """A period with no scored minute must not return an empty result that looks like a perfect one."""
+    truth = _training_truth()
+    truth[UPSTREAM_WS_COL] = 3.0
+
+    with pytest.raises(ValueError, match="no scored minutes"):
+        score_training(_training_predictions(truth), truth)

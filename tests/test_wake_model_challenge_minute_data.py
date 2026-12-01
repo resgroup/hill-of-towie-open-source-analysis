@@ -8,6 +8,7 @@ from hot_open.wake_model_challenge import minute_data
 from hot_open.wake_model_challenge.minute_data import (
     ACT_LIMIT_COL,
     MIN_ACT_LIMIT_HEADROOM_KW,
+    MINUTE_TAGS,
     POWER_COL,
     POWER_FFILL_LIMIT_S,
     POWER_RED_COL,
@@ -18,10 +19,12 @@ from hot_open.wake_model_challenge.minute_data import (
     WS_COL,
     YAW_POS_COL,
     check_data_present,
+    day_blocks,
     fastlog_dir_for,
     fill_short_direction_gaps,
     load_period_fl_df,
     make_minute_df,
+    minute_df_for_period,
     normal_minutes,
     rolling_circular_mean_degrees,
     rolling_turbulence_intensity,
@@ -236,9 +239,15 @@ def test_scoring_minute_df_has_one_row_per_submission_minute(tmp_path: Path, mon
     """The table must line up with the submission template so predictions can be written straight into it."""
 
     def fake_load(
-        wtgs: list[str], *, start: pd.Timestamp, end_excl: pd.Timestamp, fastlog_dirs: list[Path]
+        wtgs: list[str],
+        *,
+        start: pd.Timestamp,
+        end_excl: pd.Timestamp,
+        fastlog_dirs: list[Path],
+        extra_tags: tuple[str, ...] = (),
     ) -> pd.DataFrame:
         assert fastlog_dirs == [tmp_path]
+        assert not extra_tags
         n_minutes = int((end_excl - start) / pd.Timedelta(minutes=1))
         fl_df = one_hz_fl_df(wtgs=wtgs, start=start, n_minutes=n_minutes)
         fl_df[(wtgs[0], POWER_RED_COL)] = 0.0
@@ -271,3 +280,88 @@ def test_make_minute_df_normal_flag_is_the_scorers() -> None:
     for wtg in ("T11", "T14"):
         expected = unpadded(normal_minutes(pd.DataFrame(fl_df[wtg]), wtg=wtg).to_frame(), fl_df=fl_df)[0]
         assert minute_df[f"{wtg}_normal"].tolist() == expected.tolist()
+
+
+def test_day_blocks_cut_at_midnights_and_cover_the_period() -> None:
+    """Blocks must tile the period with no gap or overlap, each at most ``max_days`` long."""
+    start = pd.Timestamp("2026-02-01 06:00", tz="UTC")
+    end_excl = pd.Timestamp("2026-02-06 03:00", tz="UTC")
+
+    blocks = day_blocks(start, end_excl, max_days=2)
+
+    assert blocks == [
+        (start, pd.Timestamp("2026-02-03", tz="UTC")),
+        (pd.Timestamp("2026-02-03", tz="UTC"), pd.Timestamp("2026-02-05", tz="UTC")),
+        (pd.Timestamp("2026-02-05", tz="UTC"), end_excl),
+    ]
+    assert day_blocks(start, start + pd.Timedelta(hours=1), max_days=2) == [(start, start + pd.Timedelta(hours=1))]
+
+
+def test_minute_df_for_period_gives_the_same_rows_whatever_the_block_size(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Loading in blocks must not change any minute, including those either side of a block edge."""
+    start = pd.Timestamp("2026-02-19 23:30", tz="UTC")
+    n_minutes = 60
+    end_excl = start + pd.Timedelta(minutes=n_minutes)
+    whole = one_hz_fl_df(wtgs=["T03", "T07"], start=start, n_minutes=n_minutes)
+    rng = np.random.default_rng(0)
+    for wtg in ("T03", "T07"):
+        whole[(wtg, WS_COL)] = 8.0 + rng.normal(0, 0.5, len(whole))
+        whole[(wtg, WD_COL)] = (358.0 + np.linspace(0, 6, len(whole))) % 360
+    calls = []
+
+    def fake_load(
+        wtgs: list[str],
+        *,
+        start: pd.Timestamp,
+        end_excl: pd.Timestamp,
+        fastlog_dirs: list[Path],
+        extra_tags: tuple[str, ...] = (),
+    ) -> pd.DataFrame:
+        assert fastlog_dirs == [tmp_path]
+        assert not extra_tags
+        calls.append((start, end_excl))
+        keep = (whole.index >= start - PAD) & (whole.index < end_excl + PAD)
+        return whole.loc[keep, wtgs]
+
+    monkeypatch.setattr(minute_data, "load_period_fl_df", fake_load)
+
+    def build() -> pd.DataFrame:
+        return minute_df_for_period(
+            ["T03", "T07"], free_stream_wtg="T03", start=start, end_excl=end_excl, fastlog_dirs=[tmp_path]
+        )
+
+    one_block = build()
+    monkeypatch.setattr(minute_data, "MAX_LOAD_DAYS", 1)
+    monkeypatch.setattr(minute_data, "day_blocks", lambda s, e: day_blocks(s, e, max_days=1))
+    two_blocks = build()
+
+    midnight = pd.Timestamp("2026-02-20", tz="UTC")
+    assert calls == [(start, end_excl), (start, midnight), (midnight, end_excl)]
+    assert len(one_block) == n_minutes
+    assert one_block.index.name == TIMESTAMP_COL
+    pd.testing.assert_frame_equal(one_block, two_blocks)
+    assert one_block[["ws_raw", "wd", "ti", "T07_power"]].notna().all(axis=None)
+
+
+def test_load_period_fl_df_loads_only_the_minute_tags_and_any_extra(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Loading every turbine tag is several times slower, so only what the minute table needs is asked for."""
+    start = pd.Timestamp("2026-02-20 03:00", tz="UTC")
+    (tmp_path / "FL" / "HOT" / "2304512" / "2026-02-20").mkdir(parents=True)
+    asked = []
+
+    def fake_load(*, start_dt: pd.Timestamp, end_dt_excl: pd.Timestamp, tags: list[str], **_: object) -> pd.DataFrame:
+        asked.append(tags)
+        index = pd.date_range(start_dt, end_dt_excl, freq="1s", inclusive="left")
+        return pd.concat({"T03": pd.DataFrame(dict.fromkeys(tags, 1.0), index=index)}, axis=1)
+
+    monkeypatch.setattr(minute_data, "load_hot_fl_data", fake_load)
+
+    load_period_fl_df(
+        ["T03"], start=start, end_excl=start + pd.Timedelta(minutes=5), fastlog_dirs=[tmp_path], extra_tags=[TOGGLE_COL]
+    )
+
+    assert asked == [[*MINUTE_TAGS, TOGGLE_COL]]

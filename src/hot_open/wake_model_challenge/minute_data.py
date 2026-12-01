@@ -3,8 +3,9 @@
 ``load_period_fl_df`` loads the 1 Hz fastlog of a period, ``make_minute_df`` aggregates it to one row per minute
 and ``normal_minutes`` gives the normal-operation flag the scored minutes use. With these, the direction, speed,
 power and flags of training minutes are computed the same way as those of the scoring periods.
-``upstream_minute_df`` does all three for one period from the upstream turbine's data only, and
-``scoring_minute_df`` for every scoring period at once.
+``minute_df_for_period`` does all three for a period of any length, loading it in blocks of days.
+``upstream_minute_df`` does so from the upstream turbine's data only, and ``scoring_minute_df`` for every
+scoring period at once.
 
 A turbine operates normally in a minute when it makes power every second and is never known to be power limited:
 its power reduction flag ``PowerRed_PowerRed`` set, or ``ActLimit_Power`` below rated or, for the
@@ -51,6 +52,8 @@ HEADROOM_NORMAL_WTGS = frozenset({"T11"})
 MIN_ACT_LIMIT_HEADROOM_KW = 50.0
 POWER_FFILL_LIMIT_S = 5
 UPSTREAM_SCORED_COL = "upstream_scored"
+MINUTE_TAGS = (POWER_COL, WS_COL, ACT_LIMIT_COL, POWER_RED_COL, WD_COL, YAW_POS_COL)
+MAX_LOAD_DAYS = 7
 
 
 def check_data_present(
@@ -202,7 +205,8 @@ def load_period_fl_df(
     on change, and runs ``TI_WINDOW`` past ``end_excl`` so the smoothing at the period edges sees data either side.
     ``ActLimit_Power`` and ``PowerRed_PowerRed`` are forward-filled without limit and power up to
     ``POWER_FFILL_LIMIT_S``. Each turbine is read from the first of ``fastlog_dirs`` that has its folder for the
-    start day. The consensus wind direction and yaw direction tags are always loaded; ``extra_tags`` adds more.
+    start day. Only the ``MINUTE_TAGS``, which are what ``make_minute_df`` needs, are loaded; ``extra_tags`` adds
+    more. A long period is held in memory at 1 Hz, so use ``minute_df_for_period`` for more than a few days.
     """
     load_start, load_end_excl = (start - TI_WINDOW).floor("D"), end_excl + TI_WINDOW
     fl_df = pd.concat(
@@ -212,7 +216,7 @@ def load_period_fl_df(
                 wtg_numbers=[int(wtg[1:])],
                 start_dt=load_start,
                 end_dt_excl=load_end_excl,
-                extra_tags=[WD_COL, YAW_POS_COL, *extra_tags],
+                tags=[*MINUTE_TAGS, *extra_tags],
             )
             for wtg in wtgs
         ],
@@ -226,6 +230,42 @@ def load_period_fl_df(
     return fl_df
 
 
+def day_blocks(
+    start: pd.Timestamp, end_excl: pd.Timestamp, *, max_days: int = MAX_LOAD_DAYS
+) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
+    """Split ``start`` to ``end_excl`` into consecutive blocks of at most ``max_days`` days, cut at midnights."""
+    edges = [start]
+    while (next_edge := (edges[-1] + pd.Timedelta(days=max_days)).floor("D")) < end_excl:
+        edges.append(next_edge)
+    return list(zip(edges, [*edges[1:], end_excl], strict=True))
+
+
+def minute_df_for_period(  # noqa: PLR0913
+    wtgs: Sequence[str],
+    *,
+    free_stream_wtg: str,
+    start: pd.Timestamp,
+    end_excl: pd.Timestamp,
+    fastlog_dirs: Sequence[Path],
+    extra_tags: Sequence[str] = (),
+) -> pd.DataFrame:
+    """Return ``make_minute_df`` for ``wtgs``, one row per minute from ``start`` to ``end_excl``.
+
+    The fastlog is loaded with ``load_period_fl_df`` in blocks of ``MAX_LOAD_DAYS`` days, so a period of months
+    fits in memory and gives the same rows as a short one. The toggle columns need the toggle tag in
+    ``extra_tags``.
+    """
+    parts = []
+    for block_start, block_end_excl in day_blocks(start, end_excl):
+        fl_df = load_period_fl_df(
+            wtgs, start=block_start, end_excl=block_end_excl, fastlog_dirs=fastlog_dirs, extra_tags=extra_tags
+        )
+        block = make_minute_df(fl_df, free_stream_wtg=free_stream_wtg, wtgs=wtgs)
+        parts.append(block.loc[(block.index >= block_start) & (block.index < block_end_excl)])
+    index = pd.date_range(start, end_excl, freq="1min", inclusive="left", name=TIMESTAMP_COL)
+    return pd.concat(parts).reindex(index)
+
+
 def upstream_minute_df(
     pair: TurbinePair, *, start: pd.Timestamp, end_excl: pd.Timestamp, fastlog_dirs: Sequence[Path]
 ) -> pd.DataFrame:
@@ -237,10 +277,9 @@ def upstream_minute_df(
     ``MIN_UPSTREAM_POWER_KW``). Gaps are left as NaN.
     """
     wtg = pair.upstream
-    fl_df = load_period_fl_df([wtg], start=start, end_excl=end_excl, fastlog_dirs=fastlog_dirs)
-    minute_df = make_minute_df(fl_df, free_stream_wtg=wtg, wtgs=[wtg])
-    index = pd.date_range(start, end_excl, freq="1min", inclusive="left", name=TIMESTAMP_COL)
-    minute_df = minute_df.reindex(index)
+    minute_df = minute_df_for_period(
+        [wtg], free_stream_wtg=wtg, start=start, end_excl=end_excl, fastlog_dirs=fastlog_dirs
+    )
     minute_df[UPSTREAM_SCORED_COL] = (
         minute_df["wd"].between(*pair.wd_range_deg, inclusive="left")
         & minute_df["ws_raw"].between(*WS_RANGE_MS, inclusive="left")

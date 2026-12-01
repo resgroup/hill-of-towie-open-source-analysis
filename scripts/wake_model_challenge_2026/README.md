@@ -109,11 +109,32 @@ The result has a `(turbine, tag)` column MultiIndex on a 1 s UTC index; the turb
 prefix. Log-on-change tags are forward-filled, but not across a pause in logging. Start a load at midnight if
 you need the status tags: they always have a value there. The loader caches by turbine and day and not by folder, so
 use a separate cache directory (`HOT_OPEN_CACHE_DIR`) if you ever keep two different copies of the same
-turbine-day. The first load of a turbine-day takes the best part of a minute; after that it comes from the cache.
+turbine-day. The first load of a turbine-day with every tag takes about a minute; after that it comes from the
+cache. Pass `tags=[...]` to load only the tags you need, which is several times quicker.
 The loader also logs a `could not find <tag>` line for every tag a day folder does not hold. That is expected for
 the day-after folders of the scoring inputs, which hold the three status tags only.
 
-For months of training data it is quicker to read the tag files yourself. Each is a parquet file with one value
+For months of training data, use `minute_data.minute_df_for_period` (or `truth.training_truth`, which calls it).
+It loads only the six tags the minute table needs, in blocks of a week so that months fit in memory, and gives
+exactly the minute values you will compute for the scoring days. The first run takes around ten seconds per
+turbine-day; a second run comes from the cache:
+
+```python
+import pandas as pd
+from hot_open.settings import get_filestore_dir
+from hot_open.wake_model_challenge.minute_data import TOGGLE_COL, minute_df_for_period
+
+minutes = minute_df_for_period(
+    ["T03", "T07"],
+    free_stream_wtg="T03",
+    start=pd.Timestamp("2026-01-01", tz="UTC"),
+    end_excl=pd.Timestamp("2026-05-01", tz="UTC"),
+    fastlog_dirs=[get_filestore_dir()],
+    extra_tags=[TOGGLE_COL],  # adds the toggle-on and toggle-off columns
+)
+```
+
+You can also read the tag files yourself. Each is a parquet file with one value
 column named after the tag and a time index in UTC without a time zone. The index is called `TimeStamp` in the
 `Wtc_TDI_*` files and `timestamp` in the `computed_*` files. The files are not at 1 Hz: a tag is logged when it
 changes, so power has several samples a second and a status tag may have one a day. If you build minute values
@@ -178,10 +199,10 @@ Everything a model needs that does not depend on the wake model is in the `hot-o
 | Module | What it gives you |
 |---|---|
 | `scoring` | The pairs, periods and filter constants; `submission_template`, `write_submission`, `read_submission`; `score_training`. |
-| `minute_data` | `scoring_minute_df`: one row per submission minute from the scoring-day inputs, with the free-stream inputs, the upstream turbine's power and yaw misalignment, and whether the minute passes the upstream part of the scored-minute filter. `upstream_minute_df` does the same for any one period, and `make_minute_df` for any turbines. |
+| `minute_data` | `scoring_minute_df`: one row per submission minute from the scoring-day inputs, with the free-stream inputs, the upstream turbine's power and yaw misalignment, and whether the minute passes the upstream part of the scored-minute filter. `upstream_minute_df` does the same for any one period, and `minute_df_for_period` builds the minute table for any turbines over a period of any length. |
 | `layout` | `turbine_xy`: turbine positions in metres, true north up; `aligned_wind_direction_and_distance` for a pair. |
 | `zxtm` | `probe_points`: where the ZXTM values are measured, for any wake model to sample; `los_magnitude`; the measured minute means. |
-| `truth` | `training_truth`: the measured values for a pair and period in the datapack, for `score_training`. |
+| `truth` | `training_truth`: the measured values for a pair and period in the datapack, for `score_training`. `training_truth_10min`: the same at 10 minutes, for a downstream turbine with no 1 Hz power. |
 
 ```python
 from pathlib import Path
@@ -301,7 +322,11 @@ score_training(predictions, truth)
 ```
 
 - It needs 1 Hz data from both turbines of the pair, so it works for T03 → T07 and T11 → T14. T08 has no 1 Hz
-  power in the datapack.
+  power in the datapack. For T07 → T08, `training_truth_10min` gives T08's 10-minute SCADA power beside
+  10-minute means of T07's wind direction, wind speed and power, and how many of the ten minutes pass T07's part
+  of the scored-minute filter. Whether T08 operated normally is not known at that resolution, and there is no
+  10-minute score: the challenge is scored per minute. T07 does not steer in the datapack period.
+- The period can be months long.
 - The truth has no toggle column. To score toggle-on and toggle-off minutes separately, split the truth by the
   toggle state from `minute_data.make_minute_df` and score each part.
 - It returns the terms only, not an overall score, because a training period does not have all four terms.

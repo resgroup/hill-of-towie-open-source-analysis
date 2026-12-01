@@ -6,7 +6,8 @@ pytest.importorskip("floris")
 
 from floris import FlorisModel
 
-from scripts.wedowind_wake_model_2026.hot_floris import FARM_YAML_PATH, yaw_angles_for, yaw_misalignment
+from hot_open.wedowind.minute_data import yaw_misalignment
+from scripts.wedowind_wake_model_2026.hot_floris import FARM_YAML_PATH, yaw_angles_for
 from scripts.wedowind_wake_model_2026.zxtm_probes import (
     CONE_CENTRE_HEIGHT_M,
     HALF_ANGLE_DEG,

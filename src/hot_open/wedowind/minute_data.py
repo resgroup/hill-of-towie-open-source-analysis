@@ -1,0 +1,210 @@
+"""Minute data for the WeDoWind wake steering challenge, built as the scorer's truth is built.
+
+``load_period_fl_df`` loads the 1 Hz fastlog of a period, ``make_minute_df`` aggregates it to one row per minute
+and ``normal_minutes`` gives the normal-operation flag the scored minutes use. With these, the direction, speed,
+power and flags of training minutes are computed the same way as those of the scoring periods.
+
+A turbine operates normally in a minute when it makes power every second and is never known to be power limited:
+its power reduction flag ``PowerRed_PowerRed`` set, or ``ActLimit_Power`` below rated or, for the
+``HEADROOM_NORMAL_WTGS``, less than ``MIN_ACT_LIMIT_HEADROOM_KW`` above its power.
+"""
+
+from collections.abc import Sequence
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from hot_open.circular_math import circ_mean_resample_degrees
+from hot_open.fastlog_helpers import load_hot_fl_data
+
+POWER_COL = "ActPower_Value"
+WS_COL = "AcWindSp_AcWindSp"
+GEN_STATE_COL = "GenState_GenState"
+ACT_LIMIT_COL = "ActLimit_Power"
+POWER_RED_COL = "PowerRed_PowerRed"
+TOGGLE_COL = "computed_driver_post_processed_toggle_state"
+WD_COL = "computed_core_post_processed_consensus_wind_direction_true_degrees"
+YAW_POS_COL = "computed_driver_pre_processed_yaw_direction_true_degrees"
+
+ON_GRID_GEN_STATE = "LargeOnGrd"
+RATED_POWER_KW = 2300.0
+SECONDS_PER_MINUTE = 60
+SERIAL_OFFSET = 2304509
+TI_CLIP = (0.03, 0.25)
+TI_WINDOW = pd.Timedelta(minutes=10)
+TI_MIN_SAMPLE_FRACTION = 0.9
+MAX_WD_GAP = pd.Timedelta(minutes=10)
+MISALIGNMENT_WD_WINDOW = pd.Timedelta(minutes=5)
+FREE_STREAM_COLS = ["ws_raw", "wd", "ti"]
+HEADROOM_NORMAL_WTGS = frozenset({"T11"})
+MIN_ACT_LIMIT_HEADROOM_KW = 50.0
+POWER_FFILL_LIMIT_S = 5
+
+
+def check_data_present(
+    fl_df: pd.DataFrame, *, wtgs: Sequence[str], start_dt: pd.Timestamp, end_dt_excl: pd.Timestamp
+) -> None:
+    """Raise ``ValueError`` if any of ``wtgs`` has no fastlog power on a day from ``start_dt`` to ``end_dt_excl``."""
+    present = set(fl_df.columns.get_level_values(0))
+    for wtg in wtgs:
+        for day in pd.date_range(start_dt.floor("D"), end_dt_excl, freq="D", inclusive="left"):
+            day_power = (
+                fl_df.loc[(fl_df.index >= day) & (fl_df.index < day + pd.Timedelta(days=1)), (wtg, POWER_COL)]
+                if wtg in present
+                else pd.Series(dtype=float)
+            )
+            if day_power.notna().sum() == 0:
+                msg = f"no fastlog power data for {wtg} on {day.date()}"
+                raise ValueError(msg)
+
+
+def fill_short_direction_gaps(wd: pd.Series, *, max_gap: pd.Timedelta = MAX_WD_GAP) -> pd.Series:
+    """Linearly interpolate interior NaN runs in a regular direction series (degrees) shorter than ``max_gap``.
+
+    Interpolation is on the unwrapped angle, so a gap across north takes the short way round.
+    """
+    valid = wd.notna()
+    unwrapped = pd.Series(np.nan, index=wd.index)
+    unwrapped[valid] = np.rad2deg(np.unwrap(np.deg2rad(wd[valid].to_numpy())))
+    filled = unwrapped.interpolate(method="time", limit_area="inside")
+
+    run_id = valid.cumsum()
+    run_length = (~valid).groupby(run_id).transform("sum")
+    step = wd.index.to_series().diff().median()
+    too_long = ~valid & (run_length * step >= max_gap)
+    filled[too_long] = np.nan
+    return filled % 360
+
+
+def rolling_turbulence_intensity(ws_1hz: pd.Series, *, at: pd.DatetimeIndex) -> pd.Series:
+    """Return TI at times ``at``: std / mean of the 1 Hz wind speed over a ``TI_WINDOW`` window centred on each time.
+
+    Windows with fewer than ``TI_MIN_SAMPLE_FRACTION`` of their samples give NaN.
+    """
+    min_periods = int(TI_MIN_SAMPLE_FRACTION * TI_WINDOW.total_seconds())
+    rolling = ws_1hz.rolling(TI_WINDOW, center=True, min_periods=min_periods)
+    ti = rolling.std() / rolling.mean()
+    return ti.reindex(at)
+
+
+def rolling_circular_mean_degrees(wd_1hz: pd.Series, *, window: pd.Timedelta) -> pd.Series:
+    """Return the circular mean of a 1 Hz direction series (degrees) over a ``window`` window centred on each time.
+
+    Windows with fewer than ``TI_MIN_SAMPLE_FRACTION`` of their samples give NaN.
+    """
+    min_periods = int(TI_MIN_SAMPLE_FRACTION * window.total_seconds())
+    radians = np.deg2rad(wd_1hz)
+    sin_mean = np.sin(radians).rolling(window, center=True, min_periods=min_periods).mean()
+    cos_mean = np.cos(radians).rolling(window, center=True, min_periods=min_periods).mean()
+    return pd.Series(np.rad2deg(np.arctan2(sin_mean, cos_mean)) % 360, index=wd_1hz.index)
+
+
+def yaw_misalignment(*, yaw_pos: pd.Series, wd: pd.Series) -> pd.Series:
+    """Return ``yaw_pos - wd`` in degrees, wrapped to [-180, 180)."""
+    return (yaw_pos - wd + 180) % 360 - 180
+
+
+def make_minute_df(fl_df: pd.DataFrame, *, free_stream_wtg: str, wtgs: Sequence[str]) -> pd.DataFrame:
+    """Aggregate the 1 Hz fastlog to one row per minute with free-stream inputs and per-turbine power and flags.
+
+    The free-stream columns (``FREE_STREAM_COLS``) come from ``free_stream_wtg``: its nacelle wind speed, its
+    consensus wind direction with gaps under ``MAX_WD_GAP`` interpolated, and a TI over a centred ``TI_WINDOW``.
+    The per-turbine columns are made for each of ``wtgs``. ``{wtg}_normal`` here also needs the generator on grid
+    and ``ActLimit_Power`` at rated every second; the scorer's flag is ``normal_minutes``.
+    ``{wtg}_yaw_misalignment`` is the minute mean of the 1 Hz misalignment against the turbine's own consensus
+    wind direction smoothed over a centred ``MISALIGNMENT_WD_WINDOW``, NaN unless every second is present.
+    ``{wtg}_yaw_position`` is the circular minute mean of the yaw position, likewise NaN unless every second is
+    present. The toggle columns are only made for turbines whose fastlog has the toggle tag. The yaw, direction
+    and toggle tags are logged on change and forward-filled by ``load_hot_fl_data`` up to explicit NaNs and logger
+    outages, so the per-second checks here catch those gaps, not unchanged values.
+    """
+    one_min = pd.Timedelta(minutes=1)
+    fs = pd.DataFrame(fl_df[free_stream_wtg])
+    minute_df = pd.DataFrame(
+        {
+            "ws_raw": fs[WS_COL].resample(one_min).mean(),
+            "wd": fill_short_direction_gaps(
+                circ_mean_resample_degrees(fs[[WD_COL]], resample_timedelta=one_min)[WD_COL]
+            ),
+        }
+    )
+    minute_midpoints = pd.DatetimeIndex(minute_df.index) + one_min / 2
+    ti = rolling_turbulence_intensity(fs[WS_COL], at=minute_midpoints)
+    minute_df["ti"] = ti.clip(*TI_CLIP).to_numpy()
+    for wtg in wtgs:
+        d = pd.DataFrame(fl_df[wtg])
+        normal = (d[POWER_COL] > 0) & d[GEN_STATE_COL].eq(ON_GRID_GEN_STATE) & (d[ACT_LIMIT_COL] >= RATED_POWER_KW)
+        smoothed_wd = rolling_circular_mean_degrees(d[WD_COL], window=MISALIGNMENT_WD_WINDOW)
+        misalignment = yaw_misalignment(yaw_pos=d[YAW_POS_COL], wd=smoothed_wd).resample(one_min)
+        minute_df[f"{wtg}_power"] = d[POWER_COL].resample(one_min).mean()
+        minute_df[f"{wtg}_normal"] = normal.resample(one_min).sum() == SECONDS_PER_MINUTE
+        if TOGGLE_COL in d.columns:
+            toggle = d[TOGGLE_COL].resample(one_min)
+            full_toggle_minute = toggle.count() == SECONDS_PER_MINUTE
+            minute_df[f"{wtg}_toggle_off"] = (toggle.max() == 0) & full_toggle_minute
+            minute_df[f"{wtg}_toggle_on"] = (toggle.min() == 1) & full_toggle_minute
+            minute_df[f"{wtg}_toggle_mean"] = toggle.mean()
+        minute_df[f"{wtg}_yaw_misalignment"] = misalignment.mean().where(misalignment.count() == SECONDS_PER_MINUTE)
+        yaw_pos = circ_mean_resample_degrees(d[[YAW_POS_COL]], resample_timedelta=one_min)[YAW_POS_COL]
+        minute_df[f"{wtg}_yaw_position"] = yaw_pos.where(d[YAW_POS_COL].resample(one_min).count() == SECONDS_PER_MINUTE)
+    return minute_df
+
+
+def normal_minutes(wtg_fl_df: pd.DataFrame, *, wtg: str) -> pd.Series:
+    """Return per minute whether the turbine made power every second and was never known to be power limited.
+
+    ``wtg_fl_df`` is one turbine's 1 Hz fastlog with ``ActLimit_Power`` and ``PowerRed_PowerRed`` already
+    forward-filled, as from ``load_period_fl_df``; a missing value of either counts as not limited.
+    """
+    act_limit, power = wtg_fl_df[ACT_LIMIT_COL], wtg_fl_df[POWER_COL]
+    limited = wtg_fl_df[POWER_RED_COL] > 0
+    if wtg in HEADROOM_NORMAL_WTGS:
+        limited |= act_limit - power < MIN_ACT_LIMIT_HEADROOM_KW
+    else:
+        limited |= act_limit < RATED_POWER_KW
+    normal = (power > 0) & ~limited
+    return normal.resample(pd.Timedelta(minutes=1)).sum() == SECONDS_PER_MINUTE
+
+
+def fastlog_dir_for(wtg: str, *, day: pd.Timestamp, fastlog_dirs: Sequence[Path]) -> Path:
+    """Return the first of ``fastlog_dirs`` holding ``FL/HOT/<serial>/<date>/`` for ``wtg`` on ``day``."""
+    serial = int(wtg[1:]) + SERIAL_OFFSET
+    for fastlog_dir in fastlog_dirs:
+        if (fastlog_dir / "FL" / "HOT" / str(serial) / f"{day:%Y-%m-%d}").is_dir():
+            return fastlog_dir
+    msg = f"no fastlog for {wtg} ({serial}) on {day:%Y-%m-%d} in {list(fastlog_dirs)}"
+    raise FileNotFoundError(msg)
+
+
+def load_period_fl_df(
+    wtgs: Sequence[str], *, start: pd.Timestamp, end_excl: pd.Timestamp, fastlog_dirs: Sequence[Path]
+) -> pd.DataFrame:
+    """Return the 1 Hz fastlog of ``wtgs`` for one period, with the status tags and power forward-filled.
+
+    It starts at the midnight before ``start``, where the loader has a value for the status tags that are logged
+    on change, and runs ``TI_WINDOW`` past ``end_excl`` so the smoothing at the period edges sees data either side.
+    ``ActLimit_Power`` and ``PowerRed_PowerRed`` are forward-filled without limit and power up to
+    ``POWER_FFILL_LIMIT_S``. Each turbine is read from the first of ``fastlog_dirs`` that has its folder for the
+    start day.
+    """
+    load_start, load_end_excl = (start - TI_WINDOW).floor("D"), end_excl + TI_WINDOW
+    fl_df = pd.concat(
+        [
+            load_hot_fl_data(
+                data_dir=fastlog_dir_for(wtg, day=start, fastlog_dirs=fastlog_dirs),
+                wtg_numbers=[int(wtg[1:])],
+                start_dt=load_start,
+                end_dt_excl=load_end_excl,
+                extra_tags=[WD_COL, YAW_POS_COL],
+            )
+            for wtg in wtgs
+        ],
+        axis=1,
+    )
+    check_data_present(fl_df, wtgs=wtgs, start_dt=start, end_dt_excl=end_excl)
+    for wtg in wtgs:
+        for col in (ACT_LIMIT_COL, POWER_RED_COL):
+            fl_df[(wtg, col)] = fl_df[(wtg, col)].ffill()
+        fl_df[(wtg, POWER_COL)] = fl_df[(wtg, POWER_COL)].ffill(limit=POWER_FFILL_LIMIT_S)
+    return fl_df

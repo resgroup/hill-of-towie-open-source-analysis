@@ -136,7 +136,7 @@ For months of training data it is quicker to read the tag files yourself: each i
 when the rotor is turned clockwise (seen from above) from the wind. In the datapack the steering offset tag has
 the opposite sign convention, so a commanded offset of +10° shows up as a misalignment of about −10°, and the yaw
 direction lags the command and moves in steps. The measured misalignment is what the turbine actually did, and it
-is all you have on scoring days. `hot_floris.make_minute_df` computes a per-minute misalignment this way.
+is all you have on scoring days. `hot_open.wedowind.minute_data.make_minute_df` computes a per-minute misalignment this way.
 
 ### The ZXTM LiDAR on T07
 

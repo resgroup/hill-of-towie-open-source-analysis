@@ -4,8 +4,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from hot_open.wedowind import minute_data
-from hot_open.wedowind.minute_data import (
+from hot_open.wake_model_challenge import minute_data
+from hot_open.wake_model_challenge.minute_data import (
     ACT_LIMIT_COL,
     MIN_ACT_LIMIT_HEADROOM_KW,
     POWER_COL,

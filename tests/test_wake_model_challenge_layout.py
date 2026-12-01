@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 from geographiclib.geodesic import Geodesic
 
-from hot_open.wedowind.layout import local_east_north
+from hot_open.wake_model_challenge.layout import local_east_north
 
 # from the Zenodo turbine metadata
 T03_LAT_LON = (57.50206973, -3.088980479)

@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pandas as pd
 
-from hot_open.wedowind.minute_data import (
+from hot_open.wake_model_challenge.minute_data import (
     ACT_LIMIT_COL,
     GEN_STATE_COL,
     POWER_COL,

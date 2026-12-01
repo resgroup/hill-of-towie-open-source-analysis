@@ -52,7 +52,7 @@ dev = [
     "polars>=1.41.2",
     "remotezip>=0.12.3",
 ]
-wedowind = [
+wake-model-challenge = [
     "floris>=4.7",
 ]
 

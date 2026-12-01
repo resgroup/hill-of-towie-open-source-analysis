@@ -4,8 +4,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from hot_open.wedowind import zxtm
-from hot_open.wedowind.zxtm import (
+from hot_open.wake_model_challenge import zxtm
+from hot_open.wake_model_challenge.zxtm import (
     CONE_CENTRE_HEIGHT_M,
     HALF_ANGLE_DEG,
     HUB_HEIGHT_M,

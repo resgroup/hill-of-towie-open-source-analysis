@@ -6,7 +6,7 @@ pytest.importorskip("floris")
 
 from floris import FlorisModel
 
-from hot_open.wedowind.minute_data import (
+from hot_open.wake_model_challenge.minute_data import (
     ACT_LIMIT_COL,
     GEN_STATE_COL,
     POWER_COL,
@@ -16,7 +16,7 @@ from hot_open.wedowind.minute_data import (
     make_minute_df,
     yaw_misalignment,
 )
-from scripts.wedowind_wake_model_2026.hot_floris import (
+from scripts.wake_model_challenge_2026.hot_floris import (
     FARM_YAML_PATH,
     FREE_STREAM_WTG,
     WINDOW_START,

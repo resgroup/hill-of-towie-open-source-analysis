@@ -1,4 +1,4 @@
-"""Scoring for the WeDoWind wake steering challenge.
+"""Scoring for the Hill of Towie wake steering challenge.
 
 The challenge has four turbine pairs (``PAIRS``): an upstream turbine and a downstream turbine in its wake.
 T03 is upstream of T07, T11 of T14 and T07 of T08 and T04. Each scoring period belongs to one pair.
@@ -27,7 +27,7 @@ so about 1 is no better than ignoring steering there.
 
 Usage::
 
-    python -m hot_open.wedowind.scoring <submission.csv> <truth.parquet>
+    python -m hot_open.wake_model_challenge.scoring <submission.csv> <truth.parquet>
 
 Regenerate the template with ``write_submission_template()``.
 """
@@ -317,7 +317,7 @@ def score_submission(submission: pd.DataFrame, truth: pd.DataFrame) -> dict[str,
 
 def main() -> None:
     """Score the submission CSV and truth parquet given on the command line and print the result as JSON."""
-    parser = argparse.ArgumentParser(description="Score a WeDoWind wake steering challenge submission.")
+    parser = argparse.ArgumentParser(description="Score a Hill of Towie wake steering challenge submission.")
     parser.add_argument("submission", type=Path, help="submission CSV")
     parser.add_argument("truth", type=Path, help="truth parquet")
     args = parser.parse_args()

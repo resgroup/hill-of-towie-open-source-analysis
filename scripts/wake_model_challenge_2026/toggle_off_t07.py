@@ -3,7 +3,7 @@
 See ``hot_floris.py`` for the model and free-stream inputs. T03 has its measured yaw misalignment, every other
 turbine zero yaw.
 
-Run with ``uv sync --group wedowind`` first.
+Run with ``uv sync --group wake-model-challenge`` first.
 """
 
 import json
@@ -16,7 +16,7 @@ import pandas as pd
 from hot_open.settings import get_out_dir
 from hot_open.unpack import unpack_local_meta_data
 from scripts.logger import setup_logger
-from scripts.wedowind_wake_model_2026.hot_floris import (
+from scripts.wake_model_challenge_2026.hot_floris import (
     CALIBRATION_WTG,
     FREE_STREAM_COLS,
     FREE_STREAM_WTG,

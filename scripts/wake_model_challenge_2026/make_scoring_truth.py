@@ -1,10 +1,10 @@
-"""Build the WeDoWind wake steering challenge truth file for the scoring periods.
+"""Build the Hill of Towie wake steering challenge truth file for the scoring periods.
 
 The truth has one row per submission minute with the columns ``scoring.TRUTH_COLS``: the pair, the upstream
 turbine's consensus wind direction, nacelle wind speed and power, both turbines' normal-operation flags, the
 downstream turbine's power and, for the LiDAR pair, the ZXTM 126 m hub-height Left and Right LOS minute means.
-Direction, speed and power are as ``hot_open.wedowind.minute_data.make_minute_df`` with the upstream turbine as the
-free stream; LOS minute means as ``hot_open.wedowind.zxtm.zxtm_minute_means``.
+Direction, speed and power are as ``hot_open.wake_model_challenge.minute_data.make_minute_df`` with the upstream
+turbine as the free stream; LOS minute means as ``hot_open.wake_model_challenge.zxtm.zxtm_minute_means``.
 
 A turbine operates normally in a minute (``normal_minutes``) when it makes power every second and is never known to
 be power limited: its power reduction flag ``PowerRed_PowerRed`` set, or ``ActLimit_Power`` below rated or, for
@@ -26,14 +26,14 @@ The fastlog cache is keyed without the filestore directory, so build the truth w
 
 Usage::
 
-    python -m scripts.wedowind_wake_model_2026.make_scoring_truth \
+    python -m scripts.wake_model_challenge_2026.make_scoring_truth \
         --fastlog-dir <Filestore dir> [--fastlog-dir <another>] --lidar-dir <lidar_data dir> [--out <truth.parquet>]
 
 Each ``--fastlog-dir`` holds ``FL/HOT/<serial>/<date>/``; a turbine's period is read from the first one that has
 the turbine's folder for the period's start day. The defaults are the configured Filestore and
 ``<data dir>/lidar_data``.
 
-Run with ``uv sync --group wedowind`` first.
+Run with ``uv sync --group wake-model-challenge`` first.
 """
 
 import argparse
@@ -43,8 +43,8 @@ from pathlib import Path
 import pandas as pd
 
 from hot_open.settings import get_data_dir, get_filestore_dir, get_out_dir
-from hot_open.wedowind.minute_data import load_period_fl_df, make_minute_df, normal_minutes
-from hot_open.wedowind.scoring import (
+from hot_open.wake_model_challenge.minute_data import load_period_fl_df, make_minute_df, normal_minutes
+from hot_open.wake_model_challenge.scoring import (
     DOWNSTREAM_NORMAL_COL,
     DOWNSTREAM_POWER_COL,
     LEFT_LOS_COL,
@@ -59,7 +59,7 @@ from hot_open.wedowind.scoring import (
     TurbinePair,
     submission_timestamps,
 )
-from hot_open.wedowind.zxtm import HUB_HEIGHT_M, LOS_RANGE_M, load_zxtm_minute_df
+from hot_open.wake_model_challenge.zxtm import HUB_HEIGHT_M, LOS_RANGE_M, load_zxtm_minute_df
 from scripts.logger import setup_logger
 
 logger = logging.getLogger(__name__)
@@ -115,7 +115,7 @@ def make_scoring_truth(*, fastlog_dirs: list[Path], lidar_dir: Path) -> pd.DataF
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Build the WeDoWind wake steering challenge truth file.")
+    parser = argparse.ArgumentParser(description="Build the Hill of Towie wake steering challenge truth file.")
     parser.add_argument("--fastlog-dir", type=Path, action="append", dest="fastlog_dirs")
     parser.add_argument("--lidar-dir", type=Path, default=None)
     parser.add_argument("--out", type=Path, default=None)

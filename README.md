@@ -151,7 +151,7 @@ the ten unchanged reference turbines, which is near 0% uplift as expected:
 
 ![combined uplift and 90% CI](https://github.com/user-attachments/assets/00b17f01-54ea-4532-ab1c-16921df0b70e)
 
-## Code for WeDoWind challenges
+## Code for open data challenges
 
 `scripts/wedowind_challenge_2025` contains code used for the
 [WeDoWind 2025 power prediction kaggle competition](https://www.kaggle.com/competitions/hill-of-towie-wind-turbine-power-prediction),
@@ -159,12 +159,12 @@ which used the Hill of Towie open dataset.
 `solution_using_wind_up.py` needs a few extra packages that are not in the locked environment;
 see its docstring.
 
-`scripts/wedowind_wake_model_2026` is for an upcoming WeDoWind wake steering challenge: the
-[participant instructions](scripts/wedowind_wake_model_2026/README.md), the scorer and a FLORIS worked example
-built from public information only. Its dependencies are in the `wedowind` group:
+`scripts/wake_model_challenge_2026` is for an upcoming Hill of Towie wake steering challenge: the
+[participant instructions](scripts/wake_model_challenge_2026/README.md), the scorer and a FLORIS worked example
+built from public information only. Its dependencies are in the `wake-model-challenge` group:
 
 ```commandline
-uv sync --group wedowind
+uv sync --group wake-model-challenge
 ```
 
 ## Using `hot_open` in another project

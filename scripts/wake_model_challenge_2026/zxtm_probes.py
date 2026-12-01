@@ -1,13 +1,13 @@
 """FLORIS sampled at the ZXTM nacelle LiDAR probes on T07, for the public FLORIS model of HOT.
 
-The ZXTM geometry and the probe positions are in ``hot_open.wedowind.zxtm``.
+The ZXTM geometry and the probe positions are in ``hot_open.wake_model_challenge.zxtm``.
 
 The modelled LOS speed is FLORIS's streamwise speed, along the free-stream wind direction, projected onto
 each probe's mean beam; FLORIS's cross-flow from wake deflection is ignored. T07 itself is at zero yaw in
 FLORIS while the cone follows T07's measured yaw position. Empirical Gauss has no induction zone, so the
 modelled 48 m and 64 m probes miss the slow-down in front of T07.
 
-Run with ``uv sync --group wedowind`` first.
+Run with ``uv sync --group wake-model-challenge`` first.
 """
 
 import numpy as np
@@ -15,8 +15,8 @@ import numpy.typing as npt
 import pandas as pd
 from floris import FlorisModel, TimeSeries
 
-from hot_open.wedowind.zxtm import los_magnitude, probe_points
-from scripts.wedowind_wake_model_2026.hot_floris import PREDICTION_WTG
+from hot_open.wake_model_challenge.zxtm import los_magnitude, probe_points
+from scripts.wake_model_challenge_2026.hot_floris import PREDICTION_WTG
 
 
 def modelled_los_minutes(

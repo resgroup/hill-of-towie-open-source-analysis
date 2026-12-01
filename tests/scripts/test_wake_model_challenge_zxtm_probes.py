@@ -6,10 +6,10 @@ pytest.importorskip("floris")
 
 from floris import FlorisModel
 
-from hot_open.wedowind.minute_data import yaw_misalignment
-from hot_open.wedowind.zxtm import HALF_ANGLE_DEG, HUB_HEIGHT_M
-from scripts.wedowind_wake_model_2026.hot_floris import FARM_YAML_PATH, yaw_angles_for
-from scripts.wedowind_wake_model_2026.zxtm_probes import modelled_los_minutes
+from hot_open.wake_model_challenge.minute_data import yaw_misalignment
+from hot_open.wake_model_challenge.zxtm import HALF_ANGLE_DEG, HUB_HEIGHT_M
+from scripts.wake_model_challenge_2026.hot_floris import FARM_YAML_PATH, yaw_angles_for
+from scripts.wake_model_challenge_2026.zxtm_probes import modelled_los_minutes
 
 
 def _minute(*, wd: float, lidar_yaw_pos: float, up_yaw_pos: float = 270.0) -> pd.DataFrame:

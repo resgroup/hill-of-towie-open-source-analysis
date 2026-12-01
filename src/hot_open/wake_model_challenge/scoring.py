@@ -29,7 +29,8 @@ Usage::
 
     python -m hot_open.wake_model_challenge.scoring <submission.csv> <truth.parquet>
 
-Regenerate the template with ``write_submission_template()``.
+``write_submission()`` validates a filled-in ``submission_template()`` and writes it as such a CSV. Regenerate
+the blank template with ``write_submission_template()``.
 """
 
 import argparse
@@ -234,6 +235,19 @@ def validate_submission(submission: pd.DataFrame) -> pd.DataFrame:
 def read_submission(path: Path) -> pd.DataFrame:
     """Read and validate a submission CSV; see ``validate_submission``."""
     return validate_submission(pd.read_csv(path, dtype={TIMESTAMP_COL: str, PAIR_COL: str}))
+
+
+def write_submission(submission: pd.DataFrame, path: Path) -> None:
+    """Validate ``submission`` and write it to ``path`` as a submission CSV.
+
+    ``submission`` is indexed by UTC minute start with the pair and value columns, like ``submission_template()``
+    with its value columns filled in. ``ValueError`` is raised, and nothing written, if it is not valid.
+    """
+    out = submission.copy()
+    out.index = pd.DatetimeIndex(out.index).strftime(TIMESTAMP_FORMAT).rename(TIMESTAMP_COL)
+    validate_submission(out.reset_index())
+    path.parent.mkdir(parents=True, exist_ok=True)
+    out.to_csv(path, lineterminator="\n")
 
 
 def scored_minutes(truth: pd.DataFrame) -> pd.DataFrame:

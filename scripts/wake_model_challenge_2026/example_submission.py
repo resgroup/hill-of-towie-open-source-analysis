@@ -34,26 +34,16 @@ from floris import FlorisModel
 
 from hot_open.settings import get_filestore_dir, get_out_dir
 from hot_open.unpack import unpack_local_meta_data
-from hot_open.wake_model_challenge.minute_data import (
-    FREE_STREAM_COLS,
-    load_period_fl_df,
-    make_minute_df,
-    normal_minutes,
-)
+from hot_open.wake_model_challenge.minute_data import FREE_STREAM_COLS, UPSTREAM_SCORED_COL, upstream_minute_df
 from hot_open.wake_model_challenge.scoring import (
     DOWNSTREAM_POWER_COL,
     LEFT_LOS_COL,
-    MIN_UPSTREAM_POWER_KW,
-    PAIR_COL,
     PAIRS,
     RIGHT_LOS_COL,
-    TIMESTAMP_COL,
-    TIMESTAMP_FORMAT,
     UPSTREAM_WTGS,
-    WS_RANGE_MS,
     TurbinePair,
     submission_template,
-    validate_submission,
+    write_submission,
 )
 from hot_open.wake_model_challenge.zxtm import HUB_HEIGHT_M, LOS_RANGE_M
 from scripts.logger import setup_logger
@@ -76,17 +66,11 @@ def period_minute_df(
     ``fit_k`` marks the minutes that pass the scoring filter on the upstream turbine, before any gap is filled.
     """
     wtg = pair.upstream
-    fl_df = load_period_fl_df([wtg], start=start, end_excl=end_excl, fastlog_dirs=fastlog_dirs)
-    minute_df = make_minute_df(fl_df, free_stream_wtg=wtg, wtgs=[wtg])
-    minute_df[f"{wtg}_normal"] = normal_minutes(fl_df[wtg], wtg=wtg)
-    minute_df = minute_df.reindex(pd.date_range(start, end_excl, freq="1min", inclusive="left"))
+    minute_df = upstream_minute_df(pair, start=start, end_excl=end_excl, fastlog_dirs=fastlog_dirs)
     minute_df["fit_k"] = (
-        minute_df[FREE_STREAM_COLS].notna().all(axis=1)
+        minute_df[UPSTREAM_SCORED_COL]
+        & minute_df[FREE_STREAM_COLS].notna().all(axis=1)
         & minute_df[f"{wtg}_yaw_misalignment"].notna()
-        & minute_df["wd"].between(*pair.wd_range_deg, inclusive="left")
-        & minute_df["ws_raw"].between(*WS_RANGE_MS, inclusive="left")
-        & minute_df[f"{wtg}_normal"].fillna(value=False).astype(bool)
-        & minute_df[f"{wtg}_power"].gt(MIN_UPSTREAM_POWER_KW)
     )
     n_filled = int(minute_df[FREE_STREAM_COLS].isna().any(axis=1).sum())
     n_no_yaw = int(minute_df[f"{wtg}_yaw_misalignment"].isna().sum())
@@ -104,7 +88,6 @@ def period_minute_df(
     if minute_df[FREE_STREAM_COLS].isna().any(axis=None):
         msg = f"no usable {wtg} free-stream inputs from {start} to {end_excl}"
         raise ValueError(msg)
-    minute_df[PAIR_COL] = pair.name
     return minute_df
 
 
@@ -149,15 +132,6 @@ def make_example_submission(*, fastlog_dirs: list[Path], metadata_df: pd.DataFra
     return submission
 
 
-def write_submission(submission: pd.DataFrame, path: Path) -> None:
-    """Validate ``submission`` and write it in the template's CSV format."""
-    out = submission.copy()
-    out.index = out.index.strftime(TIMESTAMP_FORMAT).rename(TIMESTAMP_COL)
-    validate_submission(out.reset_index())
-    logger.info("Writing: %s", path)
-    out.to_csv(path, lineterminator="\n")
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description="Write a FLORIS example submission for the wake steering challenge.")
     parser.add_argument("--fastlog-dir", type=Path, action="append", dest="fastlog_dirs")
@@ -169,7 +143,9 @@ def main() -> None:
     submission = make_example_submission(
         fastlog_dirs=args.fastlog_dirs or [get_filestore_dir()], metadata_df=unpack_local_meta_data()
     )
-    write_submission(submission, args.out or out_dir / "submission.csv")
+    out_path = args.out or out_dir / "submission.csv"
+    logger.info("Writing: %s", out_path)
+    write_submission(submission, out_path)
 
 
 if __name__ == "__main__":

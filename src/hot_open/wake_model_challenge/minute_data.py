@@ -3,6 +3,8 @@
 ``load_period_fl_df`` loads the 1 Hz fastlog of a period, ``make_minute_df`` aggregates it to one row per minute
 and ``normal_minutes`` gives the normal-operation flag the scored minutes use. With these, the direction, speed,
 power and flags of training minutes are computed the same way as those of the scoring periods.
+``upstream_minute_df`` does all three for one period from the upstream turbine's data only, and
+``scoring_minute_df`` for every scoring period at once.
 
 A turbine operates normally in a minute when it makes power every second and is never known to be power limited:
 its power reduction flag ``PowerRed_PowerRed`` set, or ``ActLimit_Power`` below rated or, for the
@@ -17,6 +19,15 @@ import pandas as pd
 
 from hot_open.circular_math import circ_mean_resample_degrees
 from hot_open.fastlog_helpers import load_hot_fl_data
+from hot_open.wake_model_challenge.scoring import (
+    MIN_UPSTREAM_POWER_KW,
+    PAIR_COL,
+    PAIRS_BY_NAME,
+    SCORING_PERIODS,
+    TIMESTAMP_COL,
+    WS_RANGE_MS,
+    TurbinePair,
+)
 
 POWER_COL = "ActPower_Value"
 WS_COL = "AcWindSp_AcWindSp"
@@ -40,6 +51,7 @@ FREE_STREAM_COLS = ["ws_raw", "wd", "ti"]
 HEADROOM_NORMAL_WTGS = frozenset({"T11"})
 MIN_ACT_LIMIT_HEADROOM_KW = 50.0
 POWER_FFILL_LIMIT_S = 5
+UPSTREAM_SCORED_COL = "upstream_scored"
 
 
 def check_data_present(
@@ -208,3 +220,43 @@ def load_period_fl_df(
             fl_df[(wtg, col)] = fl_df[(wtg, col)].ffill()
         fl_df[(wtg, POWER_COL)] = fl_df[(wtg, POWER_COL)].ffill(limit=POWER_FFILL_LIMIT_S)
     return fl_df
+
+
+def upstream_minute_df(
+    pair: TurbinePair, *, start: pd.Timestamp, end_excl: pd.Timestamp, fastlog_dirs: Sequence[Path]
+) -> pd.DataFrame:
+    """Return one row per minute from ``start`` to ``end_excl`` built from ``pair``'s upstream turbine alone.
+
+    The columns are those of ``make_minute_df`` with the upstream turbine as the free stream, except that
+    ``{upstream}_normal`` is the scorer's flag from ``normal_minutes``, plus the pair name and
+    ``UPSTREAM_SCORED_COL``: whether the minute passes the upstream turbine's part of the scored-minute filter
+    (direction in the pair's window, wind speed in ``WS_RANGE_MS``, normal operation and power above
+    ``MIN_UPSTREAM_POWER_KW``). Gaps are left as NaN.
+    """
+    wtg = pair.upstream
+    fl_df = load_period_fl_df([wtg], start=start, end_excl=end_excl, fastlog_dirs=fastlog_dirs)
+    minute_df = make_minute_df(fl_df, free_stream_wtg=wtg, wtgs=[wtg])
+    minute_df[f"{wtg}_normal"] = normal_minutes(pd.DataFrame(fl_df[wtg]), wtg=wtg)
+    index = pd.date_range(start, end_excl, freq="1min", inclusive="left", name=TIMESTAMP_COL)
+    minute_df = minute_df.reindex(index)
+    minute_df[UPSTREAM_SCORED_COL] = (
+        minute_df["wd"].between(*pair.wd_range_deg, inclusive="left")
+        & minute_df["ws_raw"].between(*WS_RANGE_MS, inclusive="left")
+        & minute_df[f"{wtg}_normal"].astype("boolean").fillna(value=False).astype(bool)
+        & minute_df[f"{wtg}_power"].gt(MIN_UPSTREAM_POWER_KW)
+    )
+    minute_df[PAIR_COL] = pair.name
+    return minute_df
+
+
+def scoring_minute_df(*, fastlog_dirs: Sequence[Path]) -> pd.DataFrame:
+    """Return ``upstream_minute_df`` for every scoring period, one row per submission minute in template order.
+
+    ``fastlog_dirs`` holds the scoring-day inputs. The per-turbine columns are named after each period's upstream
+    turbine, so they are NaN in the other turbines' periods.
+    """
+    parts = [
+        upstream_minute_df(PAIRS_BY_NAME[name], start=start, end_excl=end_excl, fastlog_dirs=fastlog_dirs)
+        for start, end_excl, name in SCORING_PERIODS
+    ]
+    return pd.concat(parts)

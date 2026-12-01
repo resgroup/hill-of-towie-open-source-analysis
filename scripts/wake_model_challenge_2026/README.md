@@ -222,6 +222,34 @@ the per-minute errors of a simple empirical model without steering on toggle-on 
 They only put the four terms on a similar scale; a score of about 1 is a rough "no better than ignoring steering".
 Per-minute data is noisy and no model gets near 0.
 
+## Scoring yourself on training data
+
+You can score a model the same way on any period in the public datapack. `training_truth` builds the measured
+values for a pair and period in the scorer's format, with the same minute averaging, direction smoothing and
+normal-operation rules, and `score_training` returns the RMSE terms and how many minutes were scored:
+
+```python
+import pandas as pd
+from hot_open.wake_model_challenge.scoring import PAIRS_BY_NAME, VALUE_COLS, score_training
+from hot_open.wake_model_challenge.truth import training_truth
+
+truth = training_truth(
+    PAIRS_BY_NAME["T03->T07"],
+    start=pd.Timestamp("2026-02-20 00:00", tz="UTC"),
+    end_excl=pd.Timestamp("2026-02-20 04:20", tz="UTC"),
+)
+predictions = pd.DataFrame(index=truth.index, columns=list(VALUE_COLS), dtype=float)
+# fill predictions["downstream_power_kW"] and, for T03 -> T07, the two LOS columns from your model
+score_training(predictions, truth)
+```
+
+- It needs 1 Hz data from both turbines of the pair, so it works for T03 → T07 and T11 → T14. T08 has no 1 Hz
+  power in the datapack.
+- The truth has no toggle column. To score toggle-on and toggle-off minutes separately, split the truth by the
+  toggle state from `minute_data.make_minute_df` and score each part.
+- It returns the terms only, not an overall score, because a training period does not have all four terms.
+- `training_truth` only builds truth for the datapack period.
+
 ## Things to know about the data
 
 - **T11's direction on 2026-10-15.** T11's north calibration was changed between the summer periods and

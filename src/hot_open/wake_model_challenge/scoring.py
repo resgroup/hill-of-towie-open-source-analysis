@@ -285,34 +285,76 @@ def score_submission(submission: pd.DataFrame, truth: pd.DataFrame) -> dict[str,
     if not truth[PAIR_COL].eq(submission[PAIR_COL]).all():
         msg = "truth and submission pairs differ"
         raise ValueError(msg)
+    terms = _score_terms(submission, truth)
+    score = 0.0
+    for wtg in UPSTREAM_WTGS:
+        if f"power_rmse_{wtg}" not in terms:
+            msg = f"no scored power minutes for {wtg}"
+            raise ValueError(msg)
+        score += POWER_WEIGHT * float(terms[f"power_rmse_{wtg}"]) / POWER_NORMALISER
+    if "lr_rmse_pct_points" not in terms:
+        msg = "no scored LiDAR minutes"
+        raise ValueError(msg)
+    score += LR_WEIGHT * float(terms["lr_rmse_pct_points"]) / LR_NORMALISER_PCT
+    return {"score": score, **terms}
+
+
+def score_training(predictions: pd.DataFrame, truth: pd.DataFrame) -> dict[str, float | int]:
+    """Return the RMSE terms and scored minute counts of ``predictions`` against any truth frame.
+
+    ``truth`` has the ``TRUTH_COLS`` indexed by UTC minute start, e.g. from ``truth.training_truth``, and may hold
+    several pairs and periods. ``predictions`` has the ``VALUE_COLS`` on the same index; the LOS columns are only
+    read in LiDAR pairs' minutes. The terms are computed exactly as in ``score_submission``, for the upstream
+    turbines and the LiDAR term that have scored minutes. There is no overall score, because not every term need
+    be present. ``ValueError`` is raised if a scored minute has a missing or non-finite prediction or a negative
+    LOS speed, or if no minute is scored.
+    """
+    missing_cols = [col for col in VALUE_COLS if col not in predictions.columns]
+    if missing_cols:
+        msg = f"predictions are missing columns {missing_cols}"
+        raise ValueError(msg)
+    not_predicted = truth.index.difference(predictions.index)
+    if len(not_predicted):
+        msg = f"predictions are missing {len(not_predicted)} truth timestamps, e.g. {not_predicted[0]}"
+        raise ValueError(msg)
+    predictions = predictions[list(VALUE_COLS)].apply(pd.to_numeric, errors="coerce").reindex(truth.index)
+    mask = scored_minutes(truth)
+    finite = pd.DataFrame(np.isfinite(predictions.to_numpy(dtype=float)), index=truth.index, columns=VALUE_COLS)
+    no_power = mask["power"] & ~finite[DOWNSTREAM_POWER_COL]
+    no_los = mask["lidar"] & ~finite[list(LOS_COLS)].all(axis=1)
+    if no_power.any() or no_los.any():
+        msg = f"predictions are missing or not finite on {int((no_power | no_los).sum())} scored minutes"
+        raise ValueError(msg)
+    negative = mask["lidar"] & predictions[list(LOS_COLS)].lt(0).any(axis=1)
+    if negative.any():
+        msg = f"predictions have a negative LOS speed on {int(negative.sum())} scored minutes"
+        raise ValueError(msg)
+    terms = _score_terms(predictions, truth)
+    if not terms:
+        msg = "no scored minutes"
+        raise ValueError(msg)
+    return terms
+
+
+def _score_terms(predictions: pd.DataFrame, truth: pd.DataFrame) -> dict[str, float | int]:
     mask = scored_minutes(truth)
     upstream = truth[PAIR_COL].map({pair.name: pair.upstream for pair in PAIRS})
-
-    result: dict[str, float | int] = {}
-    score = 0.0
+    terms: dict[str, float | int] = {}
     for wtg in UPSTREAM_WTGS:
         scored = mask["power"] & upstream.eq(wtg)
         if not scored.any():
-            msg = f"no scored power minutes for {wtg}"
-            raise ValueError(msg)
-        p, t = submission.loc[scored], truth.loc[scored]
-        rmse = _rmse((p[DOWNSTREAM_POWER_COL] - t[DOWNSTREAM_POWER_COL]) / t[UPSTREAM_POWER_COL])
-        score += POWER_WEIGHT * rmse / POWER_NORMALISER
-        result[f"power_rmse_{wtg}"] = rmse
-        result[f"power_minutes_{wtg}"] = int(scored.sum())
-
-    if not mask["lidar"].any():
-        msg = "no scored LiDAR minutes"
-        raise ValueError(msg)
-    p, t = submission.loc[mask["lidar"]], truth.loc[mask["lidar"]]
-    lr_rmse = _rmse(
-        left_minus_right_pct(left=p[LEFT_LOS_COL], right=p[RIGHT_LOS_COL])
-        - left_minus_right_pct(left=t[LEFT_LOS_COL], right=t[RIGHT_LOS_COL])
-    )
-    score += LR_WEIGHT * lr_rmse / LR_NORMALISER_PCT
-    result["lr_rmse_pct_points"] = lr_rmse
-    result["lidar_minutes"] = int(mask["lidar"].sum())
-    return {"score": score, **result}
+            continue
+        p, t = predictions.loc[scored], truth.loc[scored]
+        terms[f"power_rmse_{wtg}"] = _rmse((p[DOWNSTREAM_POWER_COL] - t[DOWNSTREAM_POWER_COL]) / t[UPSTREAM_POWER_COL])
+        terms[f"power_minutes_{wtg}"] = int(scored.sum())
+    if mask["lidar"].any():
+        p, t = predictions.loc[mask["lidar"]], truth.loc[mask["lidar"]]
+        terms["lr_rmse_pct_points"] = _rmse(
+            left_minus_right_pct(left=p[LEFT_LOS_COL], right=p[RIGHT_LOS_COL])
+            - left_minus_right_pct(left=t[LEFT_LOS_COL], right=t[RIGHT_LOS_COL])
+        )
+        terms["lidar_minutes"] = int(mask["lidar"].sum())
+    return terms
 
 
 def main() -> None:

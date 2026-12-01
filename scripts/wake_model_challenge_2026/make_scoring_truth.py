@@ -43,69 +43,18 @@ from pathlib import Path
 import pandas as pd
 
 from hot_open.settings import get_data_dir, get_filestore_dir, get_out_dir
-from hot_open.wake_model_challenge.minute_data import load_period_fl_df, make_minute_df, normal_minutes
-from hot_open.wake_model_challenge.scoring import (
-    DOWNSTREAM_NORMAL_COL,
-    DOWNSTREAM_POWER_COL,
-    LEFT_LOS_COL,
-    PAIR_COL,
-    PAIRS,
-    RIGHT_LOS_COL,
-    TRUTH_COLS,
-    UPSTREAM_NORMAL_COL,
-    UPSTREAM_POWER_COL,
-    UPSTREAM_WD_COL,
-    UPSTREAM_WS_COL,
-    TurbinePair,
-    submission_timestamps,
-)
-from hot_open.wake_model_challenge.zxtm import HUB_HEIGHT_M, LOS_RANGE_M, load_zxtm_minute_df
+from hot_open.wake_model_challenge.scoring import PAIRS, TRUTH_COLS, submission_timestamps
+from hot_open.wake_model_challenge.truth import _truth_for_period
 from scripts.logger import setup_logger
 
 logger = logging.getLogger(__name__)
-
-
-def truth_for_period(
-    pair: TurbinePair,
-    *,
-    start: pd.Timestamp,
-    end_excl: pd.Timestamp,
-    fastlog_dirs: list[Path],
-    lidar_dir: Path,
-) -> pd.DataFrame:
-    wtgs = [pair.upstream, pair.downstream]
-    fl_df = load_period_fl_df(wtgs, start=start, end_excl=end_excl, fastlog_dirs=fastlog_dirs)
-    minute_df = make_minute_df(fl_df, free_stream_wtg=pair.upstream, wtgs=wtgs)
-    for wtg in wtgs:
-        minute_df[f"{wtg}_normal"] = normal_minutes(fl_df[wtg], wtg=wtg)
-
-    index = pd.date_range(start, end_excl, freq="1min", inclusive="left")
-    truth = pd.DataFrame(
-        {
-            PAIR_COL: pair.name,
-            UPSTREAM_WD_COL: minute_df["wd"],
-            UPSTREAM_WS_COL: minute_df["ws_raw"],
-            UPSTREAM_POWER_COL: minute_df[f"{pair.upstream}_power"],
-            UPSTREAM_NORMAL_COL: minute_df[f"{pair.upstream}_normal"],
-            DOWNSTREAM_NORMAL_COL: minute_df[f"{pair.downstream}_normal"],
-            DOWNSTREAM_POWER_COL: minute_df[f"{pair.downstream}_power"],
-            LEFT_LOS_COL: float("nan"),
-            RIGHT_LOS_COL: float("nan"),
-        }
-    ).reindex(index)
-    truth[PAIR_COL] = pair.name
-    if pair.lidar:
-        los = load_zxtm_minute_df(start_dt=start, end_dt_excl=end_excl, lidar_dir=lidar_dir)
-        truth[LEFT_LOS_COL] = los[(LOS_RANGE_M, HUB_HEIGHT_M, "Left")].reindex(index)
-        truth[RIGHT_LOS_COL] = los[(LOS_RANGE_M, HUB_HEIGHT_M, "Right")].reindex(index)
-    return truth
 
 
 def make_scoring_truth(*, fastlog_dirs: list[Path], lidar_dir: Path) -> pd.DataFrame:
     """Return the truth for every scoring period, indexed like ``submission_timestamps()``."""
     truth = pd.concat(
         [
-            truth_for_period(pair, start=start, end_excl=end_excl, fastlog_dirs=fastlog_dirs, lidar_dir=lidar_dir)
+            _truth_for_period(pair, start=start, end_excl=end_excl, fastlog_dirs=fastlog_dirs, lidar_dir=lidar_dir)
             for pair in PAIRS
             for start, end_excl in pair.periods
         ]

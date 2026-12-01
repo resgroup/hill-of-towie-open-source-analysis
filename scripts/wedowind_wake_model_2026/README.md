@@ -159,7 +159,7 @@ days. Geometry, as confirmed by ZX Lidars and coded in `zxtm_probes.py`:
 
 ## What to submit
 
-One CSV with the same rows as [`scoring/submission_template.csv`](scoring/submission_template.csv): one row per
+One CSV with the same rows as [`submission_template.csv`](../../src/hot_open/wedowind/submission_template.csv): one row per
 minute of every period, 3,450 rows.
 
 | Column | Content |
@@ -177,14 +177,14 @@ ignored. To check a file before sending it:
 
 ```python
 from pathlib import Path
-from scripts.wedowind_wake_model_2026.scoring import read_submission
+from hot_open.wedowind.scoring import read_submission
 
 read_submission(Path("submission.csv"))  # raises ValueError with the reason if it is not valid
 ```
 
 ## How it is scored
 
-The scorer is [`scoring.py`](scoring.py); the measured values it compares against are not published.
+The scorer is [`hot_open.wedowind.scoring`](../../src/hot_open/wedowind/scoring.py); the measured values it compares against are not published.
 
 You predict every minute, but only some are scored. A minute is scored for power when all of these hold:
 

@@ -1,2 +1,2 @@
-# compared byte for byte by tests/scripts/test_wedowind_scoring.py
-scripts/wedowind_wake_model_2026/scoring/submission_template.csv text eol=lf
+# compared byte for byte by tests/test_wedowind_scoring.py
+src/hot_open/wedowind/submission_template.csv text eol=lf

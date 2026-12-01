@@ -6,8 +6,8 @@ T03 is upstream of T07, T11 of T14 and T07 of T08 and T04. Each scoring period b
 A submission is one CSV with a row for every minute of every scoring period (``submission_timestamps()``) and
 columns ``SUBMISSION_COLS``: the minute start in UTC, the pair, the downstream turbine's minute-mean power and,
 for T03 -> T07 minutes only, the ZXTM 126 m range, 59 m segment height Left and Right LOS speed minute means. The
-LOS columns are ignored, and may be blank, in the other pairs' minutes. ``scoring/submission_template.csv`` is a
-blank one with the pair filled in.
+LOS columns are ignored, and may be blank, in the other pairs' minutes. ``TEMPLATE_PATH`` is a blank one with the
+pair filled in.
 
 The scorer picks the scored minutes from the truth file: upstream consensus wind direction in the pair's window,
 upstream nacelle wind speed in ``WS_RANGE_MS``, both turbines operating normally all minute and upstream power
@@ -27,13 +27,14 @@ so about 1 is no better than ignoring steering there.
 
 Usage::
 
-    python -m scripts.wedowind_wake_model_2026.scoring <submission.csv> <truth.parquet>
+    python -m hot_open.wedowind.scoring <submission.csv> <truth.parquet>
 
 Regenerate the template with ``write_submission_template()``.
 """
 
 import argparse
 import json
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -45,6 +46,8 @@ from hot_open.parquet_io import read_parquet
 
 @dataclass(frozen=True)
 class TurbinePair:
+    """An upstream turbine, the downstream turbine in its wake, and when and in which directions they are scored."""
+
     name: str
     upstream: str
     downstream: str
@@ -133,7 +136,7 @@ TRUTH_COLS = (
     *VALUE_COLS,
 )
 
-TEMPLATE_PATH = Path(__file__).parent / "scoring" / "submission_template.csv"
+TEMPLATE_PATH = Path(__file__).parent / "submission_template.csv"
 TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 
@@ -162,9 +165,10 @@ def submission_template() -> pd.DataFrame:
 
 
 def write_submission_template(path: Path = TEMPLATE_PATH) -> None:
+    """Write the blank submission CSV to ``path``."""
     path.parent.mkdir(parents=True, exist_ok=True)
     template = submission_template()
-    template.index = template.index.strftime(TIMESTAMP_FORMAT).rename(TIMESTAMP_COL)
+    template.index = pd.DatetimeIndex(template.index).strftime(TIMESTAMP_FORMAT).rename(TIMESTAMP_COL)
     template.to_csv(path, lineterminator="\n")
 
 
@@ -173,13 +177,12 @@ def _lidar_minutes(pairs: pd.Series) -> pd.Series:
 
 
 def validate_submission(submission: pd.DataFrame) -> pd.DataFrame:
-    """Return the pair and value columns of ``submission`` indexed by UTC minute in template order, or raise
-    ``ValueError``.
+    """Return the pair and value columns of ``submission`` indexed by UTC minute in template order.
 
-    ``submission`` has the ``SUBMISSION_COLS`` as columns; extra columns are ignored. It is rejected if a column
-    is missing, a timestamp is missing, duplicated or extra, a pair differs from the template's, a downstream power
-    is not finite, or, in a LiDAR pair's minutes, an LOS speed is not finite or is negative. The ZXTM reports LOS
-    speed magnitudes; zero is allowed. LOS values in other pairs' minutes are returned as NaN.
+    ``submission`` has the ``SUBMISSION_COLS`` as columns; extra columns are ignored. ``ValueError`` is raised if a
+    column is missing, a timestamp is missing, duplicated or extra, a pair differs from the template's, a downstream
+    power is not finite, or, in a LiDAR pair's minutes, an LOS speed is not finite or is negative. The ZXTM reports
+    LOS speed magnitudes; zero is allowed. LOS values in other pairs' minutes are returned as NaN.
     """
     missing_cols = [col for col in SUBMISSION_COLS if col not in submission.columns]
     if missing_cols:
@@ -313,12 +316,13 @@ def score_submission(submission: pd.DataFrame, truth: pd.DataFrame) -> dict[str,
 
 
 def main() -> None:
+    """Score the submission CSV and truth parquet given on the command line and print the result as JSON."""
     parser = argparse.ArgumentParser(description="Score a WeDoWind wake steering challenge submission.")
     parser.add_argument("submission", type=Path, help="submission CSV")
     parser.add_argument("truth", type=Path, help="truth parquet")
     args = parser.parse_args()
     result = score_submission(read_submission(args.submission), read_parquet(args.truth))
-    print(json.dumps(result, indent=2))
+    sys.stdout.write(json.dumps(result, indent=2) + "\n")
 
 
 if __name__ == "__main__":

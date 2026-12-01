@@ -116,7 +116,7 @@ def load_hot_fl_data(  # noqa: PLR0913
     if use_turbine_names:
         cols = fl_df.columns
         fl_df.columns = cols.set_levels(  # type:ignore[attr-defined]
-            [{x: f"T{int(x) - 2304509:02d}" for x in cols.get_level_values(0).unique()}[x] for x in cols.levels[0]],  # type:ignore[attr-defined]
+            [f"T{int(x) - 2304509:02d}" for x in cols.levels[0]],  # type:ignore[attr-defined]
             level=0,
         )
     return fl_df

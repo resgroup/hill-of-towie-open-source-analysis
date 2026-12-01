@@ -427,8 +427,7 @@ def test_a_day_without_power_stops_the_load_unless_missing_days_are_allowed(
 
     in_gap = (minute_df.index >= second_day) & (minute_df.index < second_day + pd.Timedelta(days=1))
     assert len(minute_df) == int((end_excl - start) / pd.Timedelta(minutes=1))
-    after_power_fill = in_gap & (minute_df.index >= second_day + pd.Timedelta(minutes=1))
-    assert minute_df.loc[after_power_fill, "T07_power"].isna().all()
+    assert minute_df.loc[in_gap, "T07_power"].isna().all()
     assert not minute_df.loc[in_gap, "T07_normal"].any()
     np.testing.assert_allclose(minute_df.loc[~in_gap, "T07_power"], 800.0)
     np.testing.assert_allclose(minute_df["T03_power"], 800.0)
@@ -530,3 +529,59 @@ def test_minute_df_for_period_reads_the_configured_filestore_by_default(
 
     assert seen == [tmp_path]
     assert len(minute_df) == 5
+
+
+def _write_power_day(filestore: Path, *, serial: str, day: pd.Timestamp) -> None:
+    """Write one day of raw 1 Hz power and wind speed files, as the datapack holds them."""
+    day_dir = filestore / "FL" / "HOT" / serial / f"{day:%Y-%m-%d}"
+    day_dir.mkdir(parents=True)
+    index = pd.date_range(day.tz_localize(None), periods=24 * 3600, freq="1s", name="TimeStamp")
+    for tag, value in ((POWER_COL, 800.0), (WS_COL, 8.0)):
+        pd.DataFrame({f"Wtc_TDI_{tag}": value}, index=index).to_parquet(
+            day_dir / f"FL{serial}_Wtc_TDI_{tag}_{day:%Y_%m_%d}.prq"
+        )
+
+
+def test_lenient_load_through_the_real_loader_with_an_empty_turbine_and_a_later_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing is faked below the period loader, so the real empty-load path is covered.
+
+    A turbine with no files at all must come back empty, and a turbine whose start day is missing must still be
+    read from the folder that holds its later day.
+    """
+    monkeypatch.setenv("HOT_OPEN_CACHE_DIR", str(tmp_path / "cache"))
+    first, second = tmp_path / "first", tmp_path / "second"
+    (first / "FL" / "HOT").mkdir(parents=True)
+    start = pd.Timestamp("2026-03-01", tz="UTC")
+    second_day = start + pd.Timedelta(days=1)
+    _write_power_day(second, serial="2304512", day=second_day)
+
+    minute_df = minute_df_for_period(
+        ["T03", "T07"],
+        free_stream_wtg="T03",
+        start=start,
+        end_excl=start + pd.Timedelta(days=2),
+        fastlog_dirs=[first, second],
+        allow_missing_days=True,
+    )
+
+    on_second_day = minute_df.index >= second_day
+    assert minute_df["T07_power"].isna().all()
+    assert minute_df.loc[~on_second_day, "T03_power"].isna().all()
+    np.testing.assert_allclose(minute_df.loc[on_second_day, "T03_power"], 800.0)
+
+
+def test_load_hot_fl_data_returns_an_empty_frame_for_a_turbine_with_no_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A turbine with no files in the period must give an empty frame, not an error from naming its columns."""
+    monkeypatch.setenv("HOT_OPEN_CACHE_DIR", str(tmp_path / "cache"))
+    (tmp_path / "FL" / "HOT").mkdir(parents=True)
+    start = pd.Timestamp("2026-03-01", tz="UTC")
+
+    fl_df = minute_data.load_hot_fl_data(
+        data_dir=tmp_path, wtg_numbers=[7], start_dt=start, end_dt_excl=start + pd.Timedelta(days=1), tags=[POWER_COL]
+    )
+
+    assert fl_df.empty

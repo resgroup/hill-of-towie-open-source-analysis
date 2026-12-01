@@ -201,7 +201,22 @@ def fastlog_dir_for(wtg: str, *, day: pd.Timestamp, fastlog_dirs: Sequence[Path]
     raise FileNotFoundError(msg)
 
 
-def _with_minute_tags(fl_df: pd.DataFrame, *, wtgs: Sequence[str]) -> pd.DataFrame:
+def _lenient_fastlog_dir(wtg: str, *, days: pd.DatetimeIndex, fastlog_dirs: Sequence[Path]) -> Path:
+    serial = int(wtg[1:]) + SERIAL_OFFSET
+    for day in days:
+        for fastlog_dir in fastlog_dirs:
+            if (fastlog_dir / "FL" / "HOT" / str(serial) / f"{day:%Y-%m-%d}").is_dir():
+                return fastlog_dir
+    return fastlog_dirs[0]
+
+
+def _on_one_second_grid(
+    fl_df: pd.DataFrame, *, wtgs: Sequence[str], start: pd.Timestamp, end_excl: pd.Timestamp
+) -> pd.DataFrame:
+    index = pd.date_range(start, end_excl, freq="1s", inclusive="left", name="timestamp")
+    if fl_df.empty:
+        return pd.DataFrame(np.nan, index=index, columns=pd.MultiIndex.from_product([list(wtgs), list(MINUTE_TAGS)]))
+    fl_df = fl_df.reindex(index=index)
     for wtg in wtgs:
         for tag in MINUTE_TAGS:
             if (wtg, tag) not in fl_df.columns:
@@ -226,42 +241,46 @@ def load_period_fl_df(  # noqa: PLR0913
     ``POWER_FFILL_LIMIT_S``. ``fastlog_dirs`` defaults to the configured filestore, and each turbine is read from
     the first of them that has its folder for the start day. Only the ``MINUTE_TAGS``, which are what
     ``make_minute_df`` needs, are loaded; ``extra_tags`` adds more. A turbine with no power on one of the days
-    raises ``ValueError`` unless ``allow_missing_days``, which leaves that turbine's values NaN there. A long
+    raises ``ValueError`` unless ``allow_missing_days``, which leaves all that turbine's values NaN on that day and
+    reads the turbine from the first of ``fastlog_dirs`` that has its folder for any day of the period. A long
     period is held in memory at 1 Hz, so use ``minute_df_for_period`` for more than a few days.
     """
     if fastlog_dirs is None:
         fastlog_dirs = [get_filestore_dir()]
     load_start, load_end_excl = (start - TI_WINDOW).floor("D"), end_excl + TI_WINDOW
-    tags = [*MINUTE_TAGS, *extra_tags]
-    wtg_dfs = []
-    for wtg in wtgs:
-        try:
-            data_dir = fastlog_dir_for(wtg, day=start, fastlog_dirs=fastlog_dirs)
-        except FileNotFoundError:
-            if not allow_missing_days:
-                raise
-            data_dir = fastlog_dirs[0]
-        wtg_dfs.append(
+    days = pd.date_range(start.floor("D"), end_excl, freq="D", inclusive="left")
+    fl_df = pd.concat(
+        [
             load_hot_fl_data(
-                data_dir=data_dir,
+                data_dir=(
+                    _lenient_fastlog_dir(wtg, days=days, fastlog_dirs=fastlog_dirs)
+                    if allow_missing_days
+                    else fastlog_dir_for(wtg, day=start, fastlog_dirs=fastlog_dirs)
+                ),
                 wtg_numbers=[int(wtg[1:])],
                 start_dt=load_start,
                 end_dt_excl=load_end_excl,
-                tags=tags,
+                tags=[*MINUTE_TAGS, *extra_tags],
             )
-        )
-    fl_df = pd.concat(wtg_dfs, axis=1)
+            for wtg in wtgs
+        ],
+        axis=1,
+    )
     if allow_missing_days:
-        for wtg, day in days_without_power(fl_df, wtgs=wtgs, start_dt=start, end_dt_excl=end_excl):
-            logger.warning("no fastlog power data for %s on %s; its values are left empty", wtg, day.date())
-        index = pd.date_range(load_start, load_end_excl, freq="1s", inclusive="left", name=fl_df.index.name)
-        fl_df = _with_minute_tags(fl_df.reindex(index=index), wtgs=wtgs)
-    else:
-        check_data_present(fl_df, wtgs=wtgs, start_dt=start, end_dt_excl=end_excl)
+        fl_df = _on_one_second_grid(fl_df, wtgs=wtgs, start=load_start, end_excl=load_end_excl)
+    missing = days_without_power(fl_df, wtgs=wtgs, start_dt=start, end_dt_excl=end_excl)
+    if missing and not allow_missing_days:
+        wtg, day = missing[0]
+        msg = f"no fastlog power data for {wtg} on {day.date()}"
+        raise ValueError(msg)
     for wtg in wtgs:
         for col in (ACT_LIMIT_COL, POWER_RED_COL):
             fl_df[(wtg, col)] = fl_df[(wtg, col)].ffill()
         fl_df[(wtg, POWER_COL)] = fl_df[(wtg, POWER_COL)].ffill(limit=POWER_FFILL_LIMIT_S)
+    for wtg, day in missing:
+        logger.warning("no fastlog power data for %s on %s; its values are left empty", wtg, day.date())
+        in_day = (fl_df.index >= day) & (fl_df.index < day + pd.Timedelta(days=1))
+        fl_df.loc[in_day, fl_df.columns.get_level_values(0) == wtg] = np.nan
     return fl_df
 
 

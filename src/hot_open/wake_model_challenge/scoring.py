@@ -317,7 +317,7 @@ def score_submission(submission: pd.DataFrame, truth: pd.DataFrame) -> dict[str,
 
 def main() -> None:
     """Score the submission CSV and truth parquet given on the command line and print the result as JSON."""
-    parser = argparse.ArgumentParser(description="Score a wake steering challenge submission.")
+    parser = argparse.ArgumentParser(description="Score a Hill of Towie wake steering challenge submission.")
     parser.add_argument("submission", type=Path, help="submission CSV")
     parser.add_argument("truth", type=Path, help="truth parquet")
     args = parser.parse_args()

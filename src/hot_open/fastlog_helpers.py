@@ -54,6 +54,8 @@ _MIN_UPSAMPLING_FACTOR = 2
 _LOGGING_INTERVAL_QUANTILE = 0.1
 _MIN_INTERVAL_FRACTION_OF_MEDIAN = 0.1
 _DEFAULT_SUBSAMPLING = "auto"
+_MISSING_FILE_WARNING_FRACTION = 0.05
+_MAX_NAMES_IN_LOG = 3
 
 
 def load_hot_fl_data(  # noqa: PLR0913
@@ -512,11 +514,97 @@ def get_fl_resampled_one_device(  # noqa: PLR0913
         min_data_count=min_data_count,
         **resample_kwargs,
     )
+    _log_missing_files(
+        park_id=park_id,
+        device_id=device_id,
+        start_dt=start_dt,
+        end_dt_excl=end_dt_excl,
+        filestore_dir=get_filestore_dir() if filestore_dir is None else filestore_dir,
+        tags=_get_tag_list_from_park_id(park_id, siemens_parks) if tags is None else tags,
+    )
     if result_df.empty:
         msg = f"No data found for {park_id=} {device_id=} between {start_dt=} and {end_dt_excl=}"
         logger.warning(msg)
         return pd.DataFrame()
     return result_df
+
+
+def _has_tag_file(file_names: Sequence[str], *, device_id: str, tag: str, day_str: str) -> bool:
+    prefix = "" if tag.startswith(("computed_", "alarms_")) else "Wtc_TDI_"
+    date_part = day_str.replace("-", "_")
+    current, legacy = f"FL{device_id}_{prefix}{tag}_{date_part}", f"{device_id}_{tag}_{date_part}"
+    return any(
+        not name.startswith(".azDownload")
+        and ((name.endswith((".prq", ".h5")) and current in name) or (name.endswith(".h5") and legacy in name))
+        for name in file_names
+    )
+
+
+def missing_fastlog_files(  # noqa: PLR0913
+    *,
+    park_id: str,
+    device_id: str,
+    start_dt: dt.datetime,
+    end_dt_excl: dt.datetime,
+    filestore_dir: Path,
+    tags: Sequence[str],
+) -> dict[str, list[dt.date]]:
+    """Return, for each of ``tags`` with a day file missing from ``start_dt`` to ``end_dt_excl``, the days missing."""
+    missing: dict[str, list[dt.date]] = {}
+    for date in _generate_dates_in_range(start_dt, end_dt_excl):
+        day_dir = filestore_dir / "FL" / park_id / device_id / str(date)
+        file_names = [file.name for file in day_dir.iterdir()] if day_dir.is_dir() else []
+        for tag in tags:
+            if not _has_tag_file(file_names, device_id=device_id, tag=tag, day_str=str(date)):
+                missing.setdefault(tag, []).append(date)
+    return missing
+
+
+def _shortened(names: Sequence[str]) -> str:
+    shown = ", ".join(names[:_MAX_NAMES_IN_LOG])
+    return shown if len(names) <= _MAX_NAMES_IN_LOG else f"{shown} and {len(names) - _MAX_NAMES_IN_LOG} more"
+
+
+def _log_missing_files(  # noqa: PLR0913
+    *,
+    park_id: str,
+    device_id: str,
+    start_dt: dt.datetime,
+    end_dt_excl: dt.datetime,
+    filestore_dir: Path,
+    tags: Sequence[str],
+) -> None:
+    """Log which tags have day files missing: a warning above ``_MISSING_FILE_WARNING_FRACTION`` of those asked for."""
+    missing = missing_fastlog_files(
+        park_id=park_id,
+        device_id=device_id,
+        start_dt=start_dt,
+        end_dt_excl=end_dt_excl,
+        filestore_dir=filestore_dir,
+        tags=tags,
+    )
+    if not missing:
+        return
+    n_days = len(_generate_dates_in_range(start_dt, end_dt_excl))
+    n_missing, n_asked = sum(len(days) for days in missing.values()), n_days * len(tags)
+    tags_by_days: dict[tuple[dt.date, ...], list[str]] = {}
+    for tag, days in missing.items():
+        tags_by_days.setdefault(tuple(days), []).append(tag)
+    parts = [
+        f"{_shortened(group)}: {len(days)} of {n_days} days ({_shortened([str(day) for day in days])})"
+        for days, group in tags_by_days.items()
+    ]
+    logger.log(
+        logging.WARNING if n_missing > _MISSING_FILE_WARNING_FRACTION * n_asked else logging.INFO,
+        "%s %s has no fastlog file for %d of the %d tag-days asked for from %s to %s. %s",
+        park_id,
+        device_id,
+        n_missing,
+        n_asked,
+        start_dt,
+        end_dt_excl,
+        "; ".join(parts),
+    )
 
 
 def _get_tag_list_from_park_id(park_id: str, siemens_parks: set[str] | None = None) -> list[str]:

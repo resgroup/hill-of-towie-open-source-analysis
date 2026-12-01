@@ -1,3 +1,4 @@
+import datetime as dt
 import os
 import subprocess
 import sys
@@ -1716,3 +1717,112 @@ class TestLoadHotFlDataTags:
         )
 
         assert seen == [expected]
+
+
+def _touch_tag_file(filestore: Path, *, tag: str, date_str: str, suffix: str = ".prq") -> None:
+    day_dir = filestore / "FL" / PARK / DEVICE / date_str
+    day_dir.mkdir(parents=True, exist_ok=True)
+    prefix = "" if tag.startswith("computed_") else "Wtc_TDI_"
+    (day_dir / f"FL{DEVICE}_{prefix}{tag}_{date_str.replace('-', '_')}{suffix}").write_bytes(b"x")
+
+
+class TestMissingFastlogFiles:
+    """Missing day files are counted by tag and reported once per device and load."""
+
+    START = pd.Timestamp("2026-02-20", tz="UTC")
+    TAGS = ("ActPower_Value", "computed_toggle")
+
+    def _log(self, filestore: Path, *, n_days: int) -> None:
+        flh._log_missing_files(  # noqa: SLF001
+            park_id=PARK,
+            device_id=DEVICE,
+            start_dt=self.START,
+            end_dt_excl=self.START + pd.Timedelta(days=n_days),
+            filestore_dir=filestore,
+            tags=self.TAGS,
+        )
+
+    def test_counts_missing_days_by_tag(self, tmp_path: Path) -> None:
+        """A missing day folder, a missing tag file and a download leftover all count as missing."""
+        _touch_tag_file(tmp_path, tag="ActPower_Value", date_str="2026-02-20")
+        _touch_tag_file(tmp_path, tag="computed_toggle", date_str="2026-02-20", suffix=".h5")
+        _touch_tag_file(tmp_path, tag="ActPower_Value", date_str="2026-02-21")
+        leftover = (
+            tmp_path / "FL" / PARK / DEVICE / "2026-02-21" / f".azDownload-FL{DEVICE}_computed_toggle_2026_02_21.prq"
+        )
+        leftover.write_bytes(b"x")
+
+        missing = flh.missing_fastlog_files(
+            park_id=PARK,
+            device_id=DEVICE,
+            start_dt=self.START,
+            end_dt_excl=self.START + pd.Timedelta(days=3),
+            filestore_dir=tmp_path,
+            tags=self.TAGS,
+        )
+
+        day = dt.date(2026, 2, 20)
+        assert missing == {
+            "ActPower_Value": [day + dt.timedelta(days=2)],
+            "computed_toggle": [day + dt.timedelta(days=1), day + dt.timedelta(days=2)],
+        }
+
+    def test_nothing_is_logged_when_every_file_is_there(self, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+        for tag in self.TAGS:
+            _touch_tag_file(tmp_path, tag=tag, date_str="2026-02-20")
+
+        with caplog.at_level("DEBUG", logger="hot_open.fastlog_helpers"):
+            self._log(tmp_path, n_days=1)
+
+        assert not caplog.records
+
+    def test_a_large_share_missing_is_one_warning_naming_tags_and_days(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """One line per device and load, however many files are missing."""
+        _touch_tag_file(tmp_path, tag="ActPower_Value", date_str="2026-02-20")
+        _touch_tag_file(tmp_path, tag="computed_toggle", date_str="2026-02-20")
+        _touch_tag_file(tmp_path, tag="ActPower_Value", date_str="2026-02-21")
+
+        with caplog.at_level("INFO", logger="hot_open.fastlog_helpers"):
+            self._log(tmp_path, n_days=2)
+
+        (record,) = caplog.records
+        assert record.levelname == "WARNING"
+        assert "1 of the 4 tag-days" in record.getMessage()
+        assert "computed_toggle: 1 of 2 days (2026-02-21)" in record.getMessage()
+
+    def test_a_small_share_missing_is_logged_as_info(self, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+        """One missing file in a long load is worth a line but not a warning."""
+        n_days = 120
+        for day in pd.date_range(self.START, periods=n_days, freq="D"):
+            for tag in self.TAGS:
+                if (tag, day) != ("computed_toggle", self.START + pd.Timedelta(days=5)):
+                    _touch_tag_file(tmp_path, tag=tag, date_str=f"{day:%Y-%m-%d}")
+
+        with caplog.at_level("INFO", logger="hot_open.fastlog_helpers"):
+            self._log(tmp_path, n_days=n_days)
+
+        (record,) = caplog.records
+        assert record.levelname == "INFO"
+        assert "1 of the 240 tag-days" in record.getMessage()
+
+    def test_the_one_device_loader_reports_missing_files(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """The report must come from the loader itself, and also when every day is served from the cache."""
+        monkeypatch.setattr(flh, "get_resampled_chunked_cached", lambda **_: pd.DataFrame({"x": [1.0]}))
+
+        with caplog.at_level("WARNING", logger="hot_open.fastlog_helpers"):
+            get_fl_resampled_one_device(
+                park_id=PARK,
+                device_id=DEVICE,
+                start_dt=DAY,
+                end_dt_excl=DAY_END,
+                filestore_dir=tmp_path,
+                tags=["ActPower_Value"],
+                cache_dir=tmp_path,
+                siemens_parks={PARK},
+            )
+
+        assert any("has no fastlog file for 1 of the 1 tag-days" in record.getMessage() for record in caplog.records)

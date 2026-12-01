@@ -1,9 +1,9 @@
-"""Shared helpers for the public FLORIS model of HOT used by the WeDoWind wake steering worked example.
+"""Shared helpers for the public FLORIS model of HOT used by the Hill of Towie wake steering worked example.
 
 The model is built from public information only: Zenodo turbine metadata, a generic PyWake turbine
 (see ``make_turbine_yaml.py``) and FLORIS default wake parameters (``floris_inputs/hot_public.yaml``).
 
-The minute data comes from ``hot_open.wedowind.minute_data``. Per minute, the free stream is ``k`` times
+The minute data comes from ``hot_open.wake_model_challenge.minute_data``. Per minute, the free stream is ``k`` times
 T01's nacelle anemometer wind speed, T01's DY consensus
 wind direction (gaps under 10 minutes interpolated) and a centred 10-minute TI from T01's 1 Hz
 anemometer. T03 gets its measured yaw misalignment (yaw position minus its own DY consensus wind
@@ -12,7 +12,7 @@ FLORIS has zero mean bias on T03 power on toggle-off minutes, when T03 is unwake
 sector; T07 power is then an out-of-sample prediction.
 Everything uses the slide-12 window of the WindEurope Tech 2026 presentation.
 
-Run with ``uv sync --group wedowind`` first.
+Run with ``uv sync --group wake-model-challenge`` first.
 """
 
 import logging
@@ -29,8 +29,8 @@ from scipy.optimize import brentq
 
 from hot_open.fastlog_helpers import load_hot_fl_data
 from hot_open.settings import get_filestore_dir
-from hot_open.wedowind.layout import local_east_north
-from hot_open.wedowind.minute_data import (
+from hot_open.wake_model_challenge.layout import local_east_north
+from hot_open.wake_model_challenge.minute_data import (
     FREE_STREAM_COLS,
     RATED_POWER_KW,
     TI_WINDOW,

@@ -1,4 +1,4 @@
-"""Worked example: a WeDoWind wake steering challenge submission from the public FLORIS model.
+"""Worked example: a Hill of Towie wake steering challenge submission from the public FLORIS model.
 
 For every scoring period it uses only the upstream turbine's fastlog, as a participant has:
 
@@ -9,20 +9,20 @@ For every scoring period it uses only the upstream turbine's fastlog, as a parti
   pass the published scoring filter on the upstream turbine;
 - the downstream power is FLORIS's power for the pair's downstream turbine;
 - for T03 -> T07, the ZXTM LOS speeds are FLORIS sampled at the 126 m range, 59 m segment height Left and Right
-  probes (``hot_open.wedowind.zxtm``). T07's yaw position is not known on scoring days, so the ZXTM is assumed to point
-  into T03's wind direction.
+  probes (``hot_open.wake_model_challenge.zxtm``). T07's yaw position is not known on scoring days, so the ZXTM is
+  assumed to point into T03's wind direction.
 
 Minutes with a missing input are filled from their neighbours (zero for a missing yaw misalignment), because a
 submission needs a value for every minute.
 
 Usage::
 
-    python -m scripts.wedowind_wake_model_2026.example_submission --fastlog-dir <Filestore dir> [--out <csv>]
+    python -m scripts.wake_model_challenge_2026.example_submission --fastlog-dir <Filestore dir> [--out <csv>]
 
 ``--fastlog-dir`` holds the scoring-day inputs as ``FL/HOT/<serial>/<date>/``; the default is the configured
 Filestore.
 
-Run with ``uv sync --group wedowind`` first.
+Run with ``uv sync --group wake-model-challenge`` first.
 """
 
 import argparse
@@ -34,8 +34,13 @@ from floris import FlorisModel
 
 from hot_open.settings import get_filestore_dir, get_out_dir
 from hot_open.unpack import unpack_local_meta_data
-from hot_open.wedowind.minute_data import FREE_STREAM_COLS, load_period_fl_df, make_minute_df, normal_minutes
-from hot_open.wedowind.scoring import (
+from hot_open.wake_model_challenge.minute_data import (
+    FREE_STREAM_COLS,
+    load_period_fl_df,
+    make_minute_df,
+    normal_minutes,
+)
+from hot_open.wake_model_challenge.scoring import (
     DOWNSTREAM_POWER_COL,
     LEFT_LOS_COL,
     MIN_UPSTREAM_POWER_KW,
@@ -50,15 +55,15 @@ from hot_open.wedowind.scoring import (
     submission_template,
     validate_submission,
 )
-from hot_open.wedowind.zxtm import HUB_HEIGHT_M, LOS_RANGE_M
+from hot_open.wake_model_challenge.zxtm import HUB_HEIGHT_M, LOS_RANGE_M
 from scripts.logger import setup_logger
-from scripts.wedowind_wake_model_2026.hot_floris import (
+from scripts.wake_model_challenge_2026.hot_floris import (
     fit_ws_scale,
     load_hot_floris_model,
     run_floris_minutes,
     yaw_angles_for,
 )
-from scripts.wedowind_wake_model_2026.zxtm_probes import modelled_los_minutes
+from scripts.wake_model_challenge_2026.zxtm_probes import modelled_los_minutes
 
 logger = logging.getLogger(__name__)
 

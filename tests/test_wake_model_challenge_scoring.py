@@ -4,7 +4,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from hot_open.wedowind.scoring import (
+from hot_open.wake_model_challenge.scoring import (
     DOWNSTREAM_NORMAL_COL,
     DOWNSTREAM_POWER_COL,
     LEFT_LOS_COL,

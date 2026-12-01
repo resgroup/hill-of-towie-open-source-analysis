@@ -1,4 +1,4 @@
-# WeDoWind wake steering challenge: participant instructions
+# Hill of Towie wake steering challenge: participant instructions
 
 Hill of Towie (HOT) is a 21-turbine wind farm in Scotland where some turbines steer their wakes away from a
 downstream neighbour by yawing off the wind. The challenge is to predict what a downstream turbine does (and where there is LiDAR, what the wind speed is) from its
@@ -136,7 +136,7 @@ For months of training data it is quicker to read the tag files yourself: each i
 when the rotor is turned clockwise (seen from above) from the wind. In the datapack the steering offset tag has
 the opposite sign convention, so a commanded offset of +10° shows up as a misalignment of about −10°, and the yaw
 direction lags the command and moves in steps. The measured misalignment is what the turbine actually did, and it
-is all you have on scoring days. `hot_open.wedowind.minute_data.make_minute_df` computes a per-minute misalignment this way.
+is all you have on scoring days. `hot_open.wake_model_challenge.minute_data.make_minute_df` computes a per-minute misalignment this way.
 
 ### The ZXTM LiDAR on T07
 
@@ -144,7 +144,7 @@ The ZXTM is a continuous-wave LiDAR on T07's nacelle. It scans a cone of 15° ha
 and turns with the nacelle, so where it looks depends on T07's yaw direction, which you do not have on scoring
 days. T07's yaw direction will not be released for the scoring days, so you have to assume where the ZXTM points;
 the example assumes T07 faces T03's wind direction. Geometry, as confirmed by ZX Lidars and coded in
-`hot_open.wedowind.zxtm`:
+`hot_open.wake_model_challenge.zxtm`:
 
 - The cone axis is horizontal (the instrument corrects for tilt and roll) and starts at the optical head, 3.2 m
   above hub height and 0.8 m behind the rotor plane.
@@ -157,11 +157,11 @@ the example assumes T07 faces T03's wind direction. Geometry, as confirmed by ZX
 - An LOS speed is the wind speed component along the beam, about 15° off the axis, and is reported as a
   magnitude: never negative.
 - The minute mean is the mean of the high-resolution (`Wind_` file) values in the minute, bad values removed
-  (`hot_open.wedowind.zxtm.zxtm_minute_means`).
+  (`hot_open.wake_model_challenge.zxtm.zxtm_minute_means`).
 
 ## What to submit
 
-One CSV with the same rows as [`submission_template.csv`](../../src/hot_open/wedowind/submission_template.csv): one row per
+One CSV with the same rows as [`submission_template.csv`](../../src/hot_open/wake_model_challenge/submission_template.csv): one row per
 minute of every period, 3,450 rows.
 
 | Column | Content |
@@ -179,14 +179,14 @@ ignored. To check a file before sending it:
 
 ```python
 from pathlib import Path
-from hot_open.wedowind.scoring import read_submission
+from hot_open.wake_model_challenge.scoring import read_submission
 
 read_submission(Path("submission.csv"))  # raises ValueError with the reason if it is not valid
 ```
 
 ## How it is scored
 
-The scorer is [`hot_open.wedowind.scoring`](../../src/hot_open/wedowind/scoring.py); the measured values it compares against are not published.
+The scorer is [`hot_open.wake_model_challenge.scoring`](../../src/hot_open/wake_model_challenge/scoring.py); the measured values it compares against are not published.
 
 You predict every minute, but only some are scored. A minute is scored for power when all of these hold:
 
@@ -253,8 +253,8 @@ modelled flow at the two ZXTM beam positions, assuming T07 faces T03's wind dire
 defaults.
 
 ```commandline
-uv sync --group wedowind
-uv run python -m scripts.wedowind_wake_model_2026.example_submission --fastlog-dir "<scoring inputs>/turbine_fastlog/Filestore"
+uv sync --group wake-model-challenge
+uv run python -m scripts.wake_model_challenge_2026.example_submission --fastlog-dir "<scoring inputs>/turbine_fastlog/Filestore"
 ```
 
 Run it from the repository root. Add any other packages your own method needs with `uv pip install`.

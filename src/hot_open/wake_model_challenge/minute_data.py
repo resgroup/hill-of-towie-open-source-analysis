@@ -1,4 +1,4 @@
-"""Minute data for the WeDoWind wake steering challenge, built as the scorer's truth is built.
+"""Minute data for the Hill of Towie wake steering challenge, built as the scorer's truth is built.
 
 ``load_period_fl_df`` loads the 1 Hz fastlog of a period, ``make_minute_df`` aggregates it to one row per minute
 and ``normal_minutes`` gives the normal-operation flag the scored minutes use. With these, the direction, speed,

@@ -6,7 +6,7 @@ import pytest
 
 pytest.importorskip("floris")
 
-from hot_open.wedowind.minute_data import (
+from hot_open.wake_model_challenge.minute_data import (
     ACT_LIMIT_COL,
     FREE_STREAM_COLS,
     GEN_STATE_COL,
@@ -17,7 +17,7 @@ from hot_open.wedowind.minute_data import (
     WS_COL,
     YAW_POS_COL,
 )
-from hot_open.wedowind.scoring import (
+from hot_open.wake_model_challenge.scoring import (
     DOWNSTREAM_POWER_COL,
     LEFT_LOS_COL,
     PAIRS_BY_NAME,
@@ -25,8 +25,8 @@ from hot_open.wedowind.scoring import (
     read_submission,
     submission_template,
 )
-from scripts.wedowind_wake_model_2026 import example_submission
-from scripts.wedowind_wake_model_2026.example_submission import period_minute_df, write_submission
+from scripts.wake_model_challenge_2026 import example_submission
+from scripts.wake_model_challenge_2026.example_submission import period_minute_df, write_submission
 
 PAIR = PAIRS_BY_NAME["T03->T07"]
 START = pd.Timestamp("2026-09-01 02:00", tz="UTC")

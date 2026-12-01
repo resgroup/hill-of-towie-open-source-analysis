@@ -38,7 +38,7 @@ from hot_open.wake_model_challenge.scoring import (
     UPSTREAM_WS_COL,
     TurbinePair,
 )
-from hot_open.wake_model_challenge.zxtm import HUB_HEIGHT_M, LOS_RANGE_M, load_zxtm_minute_df
+from hot_open.wake_model_challenge.zxtm import HUB_HEIGHT_M, LOS_RANGE_M, NoZxtmDataError, load_zxtm_minute_df
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +78,7 @@ def _truth_for_period(  # noqa: PLR0913
         for block_start, block_end_excl in day_blocks(start, end_excl):
             try:
                 los = load_zxtm_minute_df(start_dt=block_start, end_dt_excl=block_end_excl, lidar_dir=lidar_dir)
-            except ValueError:
+            except NoZxtmDataError:
                 if not allow_missing_lidar:
                     raise
                 logger.warning("no ZXTM data from %s to %s; its LOS values are left empty", block_start, block_end_excl)

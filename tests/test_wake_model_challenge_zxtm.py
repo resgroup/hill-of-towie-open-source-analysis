@@ -14,6 +14,7 @@ from hot_open.wake_model_challenge.zxtm import (
     RANGE_COL,
     SEGMENT_HEIGHTS_M,
     SIDES,
+    NoZxtmDataError,
     left_minus_right,
     load_zxtm_minute_df,
     los_col,
@@ -173,5 +174,5 @@ def test_load_zxtm_minute_df_raises_when_the_period_has_no_data(
     monkeypatch.setattr(zxtm, "load_zx_lidar_fl_data", lambda **_: pd.DataFrame())
     start = pd.Timestamp("2026-02-20 01:00", tz="UTC")
 
-    with pytest.raises(ValueError, match="no ZXTM 5060 fastlog data"):
+    with pytest.raises(NoZxtmDataError, match="no ZXTM 5060 fastlog data"):
         load_zxtm_minute_df(start_dt=start, end_dt_excl=start + pd.Timedelta(hours=1), lidar_dir=tmp_path)

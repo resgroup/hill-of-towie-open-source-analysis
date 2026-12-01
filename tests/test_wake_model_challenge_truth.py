@@ -28,7 +28,7 @@ from hot_open.wake_model_challenge.truth import (
     training_truth,
     training_truth_10min,
 )
-from hot_open.wake_model_challenge.zxtm import HUB_HEIGHT_M, LOS_RANGE_M, SEGMENT_LEVELS
+from hot_open.wake_model_challenge.zxtm import HUB_HEIGHT_M, LOS_RANGE_M, SEGMENT_LEVELS, NoZxtmDataError
 from tests.synthetic_fastlog import PAD, one_hz_fl_df
 
 START = pd.Timestamp("2026-02-20 01:00", tz="UTC")
@@ -168,7 +168,7 @@ def test_training_truth_leaves_los_empty_where_the_zxtm_has_no_data(
 
     def no_data(**_: object) -> pd.DataFrame:
         msg = "no ZXTM 5060 fastlog data"
-        raise ValueError(msg)
+        raise NoZxtmDataError(msg)
 
     monkeypatch.setattr(truth_module, "load_zxtm_minute_df", no_data)
 
@@ -242,4 +242,20 @@ def test_training_truth_10min_needs_ten_minute_boundaries() -> None:
             start=pd.Timestamp("2026-02-20 01:05", tz="UTC"),
             end_excl=pd.Timestamp("2026-02-20 02:00", tz="UTC"),
             fastlog_dirs=[],
+        )
+
+
+def test_training_truth_does_not_hide_a_bad_zxtm_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only missing ZXTM data leaves the LOS empty; a file that fails the loader's checks must still raise."""
+    _patch_loaders(monkeypatch, wtgs=["T03", "T07"])
+
+    def bad_file(**_: object) -> pd.DataFrame:
+        msg = "something is wrong"
+        raise ValueError(msg)
+
+    monkeypatch.setattr(truth_module, "load_zxtm_minute_df", bad_file)
+
+    with pytest.raises(ValueError, match="something is wrong"):
+        training_truth(
+            PAIRS_BY_NAME["T03->T07"], start=START, end_excl=END_EXCL, fastlog_dirs=[tmp_path], lidar_dir=tmp_path
         )

@@ -297,6 +297,15 @@ def test_day_blocks_cut_at_midnights_and_cover_the_period() -> None:
     assert day_blocks(start, start + pd.Timedelta(hours=1), max_days=2) == [(start, start + pd.Timedelta(hours=1))]
 
 
+@pytest.mark.parametrize("max_days", [0, -1])
+def test_day_blocks_rejects_a_block_size_below_one_day(max_days: int) -> None:
+    """A block size below one day would never reach the end of the period."""
+    start = pd.Timestamp("2026-02-01", tz="UTC")
+
+    with pytest.raises(ValueError, match="max_days must be at least 1"):
+        day_blocks(start, start + pd.Timedelta(days=3), max_days=max_days)
+
+
 def test_minute_df_for_period_gives_the_same_rows_whatever_the_block_size(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

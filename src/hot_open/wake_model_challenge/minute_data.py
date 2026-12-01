@@ -234,6 +234,9 @@ def day_blocks(
     start: pd.Timestamp, end_excl: pd.Timestamp, *, max_days: int = MAX_LOAD_DAYS
 ) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
     """Split ``start`` to ``end_excl`` into consecutive blocks of at most ``max_days`` days, cut at midnights."""
+    if max_days < 1:
+        msg = f"max_days must be at least 1, got {max_days}"
+        raise ValueError(msg)
     edges = [start]
     while (next_edge := (edges[-1] + pd.Timedelta(days=max_days)).floor("D")) < end_excl:
         edges.append(next_edge)

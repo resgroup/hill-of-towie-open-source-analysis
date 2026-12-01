@@ -123,6 +123,24 @@ def test_training_truth_allows_a_period_ending_with_the_datapack(
     assert len(truth) == 3
 
 
+def test_training_truth_returns_a_utc_index_for_times_in_another_zone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The scorer's frames are indexed in UTC, so times given in another zone must come back in UTC."""
+    _patch_loaders(monkeypatch, wtgs=["T03", "T07"])
+
+    truth = training_truth(
+        PAIRS_BY_NAME["T03->T07"],
+        start=START.tz_convert("Europe/London"),
+        end_excl=END_EXCL.tz_convert("Asia/Tokyo"),
+        fastlog_dirs=[tmp_path],
+        lidar_dir=tmp_path,
+    )
+
+    assert str(pd.DatetimeIndex(truth.index).tz) == "UTC"
+    assert truth.index.equals(pd.date_range(START, END_EXCL, freq="1min", inclusive="left"))
+
+
 def test_training_truth_needs_timezone_aware_times() -> None:
     """A naive time would compare wrongly against the datapack end, so it is rejected."""
     with pytest.raises(ValueError, match="timezone-aware"):

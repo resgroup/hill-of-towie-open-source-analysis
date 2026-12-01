@@ -306,7 +306,8 @@ def score_training(predictions: pd.DataFrame, truth: pd.DataFrame) -> dict[str, 
     several pairs and periods. ``predictions`` has the ``VALUE_COLS`` on the same index; the LOS columns are only
     read in LiDAR pairs' minutes. The terms are computed exactly as in ``score_submission``, for the upstream
     turbines and the LiDAR term that have scored minutes. There is no overall score, because not every term need
-    be present. ``ValueError`` is raised if a scored minute has no prediction or no minute is scored.
+    be present. ``ValueError`` is raised if a scored minute has a missing or non-finite prediction or a negative
+    LOS speed, or if no minute is scored.
     """
     missing_cols = [col for col in VALUE_COLS if col not in predictions.columns]
     if missing_cols:
@@ -316,12 +317,17 @@ def score_training(predictions: pd.DataFrame, truth: pd.DataFrame) -> dict[str, 
     if len(not_predicted):
         msg = f"predictions are missing {len(not_predicted)} truth timestamps, e.g. {not_predicted[0]}"
         raise ValueError(msg)
-    predictions = predictions.reindex(truth.index)
+    predictions = predictions[list(VALUE_COLS)].apply(pd.to_numeric, errors="coerce").reindex(truth.index)
     mask = scored_minutes(truth)
-    no_power = mask["power"] & predictions[DOWNSTREAM_POWER_COL].isna()
-    no_los = mask["lidar"] & predictions[list(LOS_COLS)].isna().any(axis=1)
+    finite = pd.DataFrame(np.isfinite(predictions.to_numpy(dtype=float)), index=truth.index, columns=VALUE_COLS)
+    no_power = mask["power"] & ~finite[DOWNSTREAM_POWER_COL]
+    no_los = mask["lidar"] & ~finite[list(LOS_COLS)].all(axis=1)
     if no_power.any() or no_los.any():
-        msg = f"predictions are missing on {int((no_power | no_los).sum())} scored minutes"
+        msg = f"predictions are missing or not finite on {int((no_power | no_los).sum())} scored minutes"
+        raise ValueError(msg)
+    negative = mask["lidar"] & predictions[list(LOS_COLS)].lt(0).any(axis=1)
+    if negative.any():
+        msg = f"predictions have a negative LOS speed on {int(negative.sum())} scored minutes"
         raise ValueError(msg)
     terms = _score_terms(predictions, truth)
     if not terms:

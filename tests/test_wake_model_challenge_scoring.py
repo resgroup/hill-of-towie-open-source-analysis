@@ -478,7 +478,28 @@ def test_score_training_ignores_missing_predictions_only_on_unscored_minutes() -
     assert score_training(predictions, truth)["power_minutes_T03"] == 9
 
     predictions.loc[truth.index[1], LEFT_LOS_COL] = np.nan
-    with pytest.raises(ValueError, match="missing on 1 scored minutes"):
+    with pytest.raises(ValueError, match="missing or not finite on 1 scored minutes"):
+        score_training(predictions, truth)
+
+
+@pytest.mark.parametrize("col", [DOWNSTREAM_POWER_COL, RIGHT_LOS_COL])
+def test_score_training_rejects_an_infinite_prediction_on_a_scored_minute(col: str) -> None:
+    """An infinite value must be an error as in a submission, not an infinite or NaN term."""
+    truth = _training_truth()
+    predictions = _training_predictions(truth)
+    predictions.loc[truth.index[3], col] = np.inf
+
+    with pytest.raises(ValueError, match="missing or not finite on 1 scored minutes"):
+        score_training(predictions, truth)
+
+
+def test_score_training_rejects_a_negative_los_speed_on_a_scored_minute() -> None:
+    """LOS speeds are magnitudes, so a negative one is rejected as in a submission."""
+    truth = _training_truth()
+    predictions = _training_predictions(truth)
+    predictions.loc[truth.index[3], LEFT_LOS_COL] = -10.0
+
+    with pytest.raises(ValueError, match="negative LOS speed on 1 scored minutes"):
         score_training(predictions, truth)
 
 

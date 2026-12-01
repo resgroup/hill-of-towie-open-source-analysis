@@ -78,13 +78,14 @@ def training_truth(
     """Return the measured values for ``pair`` from ``start`` to ``end_excl``, one row per minute, as the scorer uses.
 
     The frame has the ``scoring.TRUTH_COLS`` and is indexed by UTC minute start. ``start`` and ``end_excl`` are
-    timezone-aware and the period must lie in the public datapack: ``ValueError`` is raised if it ends after
-    ``PUBLIC_DATA_END_EXCL``. ``fastlog_dirs`` defaults to the configured filestore and ``lidar_dir`` to
-    ``lidar_data`` in the configured data directory. Both turbines of the pair need 1 Hz fastlog for the period.
+    timezone-aware, in any time zone, and the period must lie in the public datapack: ``ValueError`` is raised if
+    it ends after ``PUBLIC_DATA_END_EXCL``. ``fastlog_dirs`` defaults to the configured filestore and ``lidar_dir``
+    to ``lidar_data`` in the configured data directory. Both turbines of the pair need 1 Hz fastlog for the period.
     """
     if start.tzinfo is None or end_excl.tzinfo is None:
         msg = "start and end_excl must be timezone-aware"
         raise ValueError(msg)
+    start, end_excl = start.tz_convert("UTC"), end_excl.tz_convert("UTC")
     if end_excl > PUBLIC_DATA_END_EXCL:
         msg = f"training truth is only built for the public datapack, which ends before {PUBLIC_DATA_END_EXCL}"
         raise ValueError(msg)

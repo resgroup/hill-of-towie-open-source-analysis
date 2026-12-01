@@ -6,6 +6,14 @@ import pytest
 
 pytest.importorskip("floris")
 
+from hot_open.wedowind.scoring import (
+    DOWNSTREAM_POWER_COL,
+    LEFT_LOS_COL,
+    PAIRS_BY_NAME,
+    RIGHT_LOS_COL,
+    read_submission,
+    submission_template,
+)
 from scripts.wedowind_wake_model_2026 import example_submission
 from scripts.wedowind_wake_model_2026.example_submission import period_minute_df, write_submission
 from scripts.wedowind_wake_model_2026.hot_floris import (
@@ -18,14 +26,6 @@ from scripts.wedowind_wake_model_2026.hot_floris import (
     WD_COL,
     WS_COL,
     YAW_POS_COL,
-)
-from scripts.wedowind_wake_model_2026.scoring import (
-    DOWNSTREAM_POWER_COL,
-    LEFT_LOS_COL,
-    PAIRS_BY_NAME,
-    RIGHT_LOS_COL,
-    read_submission,
-    submission_template,
 )
 
 PAIR = PAIRS_BY_NAME["T03->T07"]

@@ -13,6 +13,7 @@ from hot_open.wake_model_challenge.minute_data import (
     POWER_RED_COL,
     TI_WINDOW,
     TOGGLE_COL,
+    UPSTREAM_SCORED_COL,
     WD_COL,
     WS_COL,
     YAW_POS_COL,
@@ -24,9 +25,12 @@ from hot_open.wake_model_challenge.minute_data import (
     normal_minutes,
     rolling_circular_mean_degrees,
     rolling_turbulence_intensity,
+    scoring_minute_df,
+    upstream_minute_df,
     yaw_misalignment,
 )
-from tests.synthetic_fastlog import one_hz_fl_df, unpadded
+from hot_open.wake_model_challenge.scoring import PAIR_COL, PAIRS_BY_NAME, TIMESTAMP_COL, submission_timestamps
+from tests.synthetic_fastlog import PAD, one_hz_fl_df, unpadded
 
 WINDOW_START = pd.Timestamp("2026-02-20 00:00", tz="UTC")
 WTGS = ["T01", "T03", "T07"]
@@ -198,3 +202,72 @@ def test_load_period_fl_df_loads_from_midnight_and_forward_fills_status_and_powe
     assert fl_df[("T03", ACT_LIMIT_COL)].eq(2300.0).all()
     assert fl_df[("T03", POWER_RED_COL)].eq(0.0).all()
     assert fl_df[("T03", POWER_COL)].isna().sum() == 2
+
+
+def test_upstream_minute_df_flags_the_minutes_that_pass_the_upstream_filter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each minute below breaks one part of the upstream filter; gaps stay NaN and the row is still returned."""
+    pair = PAIRS_BY_NAME["T03->T07"]
+    start = WINDOW_START + pd.Timedelta(hours=1)
+    fl_df = one_hz_fl_df(wtgs=["T03"], start=start, n_minutes=6)
+    fl_df[("T03", POWER_RED_COL)] = 0.0
+    fl_df[("T03", WD_COL)] = 210.0
+
+    def minute(n: int) -> slice:
+        return slice(start + pd.Timedelta(minutes=n), start + pd.Timedelta(minutes=n, seconds=59))
+
+    fl_df.loc[minute(1), ("T03", WD_COL)] = 230.0
+    fl_df.loc[minute(2), ("T03", WS_COL)] = 13.0
+    fl_df.loc[minute(3), ("T03", POWER_RED_COL)] = 1.0
+    fl_df.loc[minute(4), ("T03", POWER_COL)] = 100.0
+    monkeypatch.setattr(minute_data, "load_period_fl_df", lambda *_, **__: fl_df)
+
+    minute_df = upstream_minute_df(pair, start=start, end_excl=start + pd.Timedelta(minutes=6), fastlog_dirs=[tmp_path])
+
+    assert minute_df.index.name == TIMESTAMP_COL
+    assert len(minute_df) == 6
+    assert minute_df[UPSTREAM_SCORED_COL].tolist() == [True, False, False, False, False, True]
+    assert minute_df["T03_normal"].tolist() == [True, True, True, False, True, True]
+    assert (minute_df[PAIR_COL] == pair.name).all()
+
+
+def test_scoring_minute_df_has_one_row_per_submission_minute(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The table must line up with the submission template so predictions can be written straight into it."""
+
+    def fake_load(
+        wtgs: list[str], *, start: pd.Timestamp, end_excl: pd.Timestamp, fastlog_dirs: list[Path]
+    ) -> pd.DataFrame:
+        assert fastlog_dirs == [tmp_path]
+        n_minutes = int((end_excl - start) / pd.Timedelta(minutes=1))
+        fl_df = one_hz_fl_df(wtgs=wtgs, start=start, n_minutes=n_minutes)
+        fl_df[(wtgs[0], POWER_RED_COL)] = 0.0
+        return fl_df
+
+    monkeypatch.setattr(minute_data, "load_period_fl_df", fake_load)
+
+    minute_df = scoring_minute_df(fastlog_dirs=[tmp_path])
+
+    assert minute_df.index.equals(submission_timestamps())
+    assert set(minute_df[PAIR_COL]) == set(PAIRS_BY_NAME)
+    t07_rows = minute_df[PAIR_COL].isin(["T07->T08", "T07->T04"])
+    assert minute_df.loc[t07_rows, "T07_power"].notna().all()
+    assert minute_df.loc[~t07_rows, "T07_power"].isna().all()
+    assert minute_df["ws_raw"].notna().all()
+    assert pd.Timedelta(0) < PAD
+
+
+def test_make_minute_df_normal_flag_is_the_scorers() -> None:
+    """There is one normal-operation rule: the minute table's flag must be ``normal_minutes``, T11's rule included."""
+    fl_df = one_hz_fl_df(wtgs=["T11", "T14"], start=WINDOW_START, n_minutes=3)
+    fl_df[("T11", ACT_LIMIT_COL)] = 800.0 + MIN_ACT_LIMIT_HEADROOM_KW
+    fl_df.loc[WINDOW_START + pd.Timedelta(minutes=1, seconds=30), ("T14", POWER_RED_COL)] = 1.0
+    fl_df[("T14", "GenState_GenState")] = "SmallOnGrd"
+
+    minute_df = unpadded(make_minute_df(fl_df, free_stream_wtg="T11", wtgs=["T11", "T14"]), fl_df=fl_df)
+
+    assert minute_df["T11_normal"].tolist() == [True, True, True]
+    assert minute_df["T14_normal"].tolist() == [True, False, True]
+    for wtg in ("T11", "T14"):
+        expected = unpadded(normal_minutes(pd.DataFrame(fl_df[wtg]), wtg=wtg).to_frame(), fl_df=fl_df)[0]
+        assert minute_df[f"{wtg}_normal"].tolist() == expected.tolist()

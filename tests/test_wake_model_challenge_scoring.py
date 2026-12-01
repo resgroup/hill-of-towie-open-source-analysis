@@ -36,6 +36,7 @@ from hot_open.wake_model_challenge.scoring import (
     submission_template,
     submission_timestamps,
     validate_submission,
+    write_submission,
     write_submission_template,
 )
 
@@ -510,3 +511,26 @@ def test_score_training_raises_when_nothing_is_scored() -> None:
 
     with pytest.raises(ValueError, match="no scored minutes"):
         score_training(_training_predictions(truth), truth)
+
+
+def test_write_submission_writes_a_file_the_scorer_reads(tmp_path: Path) -> None:
+    """The written CSV must pass the scorer's own reader."""
+    submission = submission_template()
+    submission[[DOWNSTREAM_POWER_COL, LEFT_LOS_COL, RIGHT_LOS_COL]] = [500.0, 6.0, 7.0]
+    path = tmp_path / "out" / "submission.csv"
+
+    write_submission(submission, path)
+
+    assert read_submission(path)[DOWNSTREAM_POWER_COL].eq(500.0).all()
+
+
+def test_write_submission_rejects_an_incomplete_submission(tmp_path: Path) -> None:
+    """A submission without LOS speeds in the LiDAR pair's minutes must not be written."""
+    submission = submission_template()
+    submission[DOWNSTREAM_POWER_COL] = 500.0
+    path = tmp_path / "submission.csv"
+
+    with pytest.raises(ValueError, match="missing or non-finite"):
+        write_submission(submission, path)
+
+    assert not path.exists()

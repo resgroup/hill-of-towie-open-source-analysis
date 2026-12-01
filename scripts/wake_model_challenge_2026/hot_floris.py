@@ -3,14 +3,18 @@
 The model is built from public information only: Zenodo turbine metadata, a generic PyWake turbine
 (see ``make_turbine_yaml.py``) and FLORIS default wake parameters (``floris_inputs/hot_public.yaml``).
 
-The minute data comes from ``hot_open.wake_model_challenge.minute_data``. Per minute, the free stream is ``k`` times
-T01's nacelle anemometer wind speed, T01's DY consensus
-wind direction (gaps under 10 minutes interpolated) and a centred 10-minute TI from T01's 1 Hz
-anemometer. T03 gets its measured yaw misalignment (yaw position minus its own DY consensus wind
-direction, smoothed over a centred 5 minutes) and every other turbine zero yaw. ``k`` is fitted so
-FLORIS has zero mean bias on T03 power on toggle-off minutes, when T03 is unwaked in the T03 -> T07
-sector; T07 power is then an out-of-sample prediction.
-Everything uses the slide-12 window of the WindEurope Tech 2026 presentation.
+The minute data comes from ``hot_open.wake_model_challenge.minute_data``.
+
+The functions here take any free-stream turbine. The defaults (``FREE_STREAM_WTG`` and the other constants) are
+those of the datapack-period scripts ``toggle_off_t07.py``, ``toggle_on_t07.py`` and ``zxtm_probes_t07.py``, which
+look at the T03 -> T07 pair on the night of 2026-02-20 (``WINDOW_START`` to ``WINDOW_END_EXCL``). There, per minute,
+the free stream is ``k`` times T01's nacelle anemometer wind speed, T01's DY consensus wind direction (gaps under
+10 minutes interpolated) and a centred 10-minute TI from T01's 1 Hz anemometer; T01 is used because it is upwind of
+T03 in that sector. T03 gets its measured yaw misalignment (yaw position minus its own DY consensus wind direction,
+smoothed over a centred 5 minutes) and every other turbine zero yaw. ``k`` is fitted so FLORIS has zero mean bias on
+T03 power on toggle-off minutes, when T03 is unwaked; T07 power is then an out-of-sample prediction.
+``example_submission.py`` instead takes the free stream from each pair's upstream turbine, because that is all a
+participant has on scoring days.
 
 Run with ``uv sync --group wake-model-challenge`` first.
 """
@@ -27,17 +31,13 @@ import pandas as pd
 from floris import FlorisModel, TimeSeries
 from scipy.optimize import brentq
 
-from hot_open.fastlog_helpers import load_hot_fl_data
 from hot_open.settings import get_filestore_dir
 from hot_open.wake_model_challenge.layout import local_east_north
 from hot_open.wake_model_challenge.minute_data import (
     FREE_STREAM_COLS,
     RATED_POWER_KW,
-    TI_WINDOW,
     TOGGLE_COL,
-    WD_COL,
-    YAW_POS_COL,
-    check_data_present,
+    load_period_fl_df,
     make_minute_df,
 )
 
@@ -52,7 +52,7 @@ STEERING_WTG = "T03"
 PREDICTION_WTG = "T07"
 WTGS = [FREE_STREAM_WTG, CALIBRATION_WTG, PREDICTION_WTG]
 
-# slide 12 of the WindEurope Tech 2026 presentation
+# a night with steady flow down the T03 -> T07 line and the toggle switching
 WINDOW_START = pd.Timestamp("2026-02-20 00:00", tz="UTC")
 WINDOW_END_EXCL = pd.Timestamp("2026-02-20 04:20", tz="UTC")
 
@@ -173,17 +173,10 @@ def fit_toggle_off_k(*, minute_df: pd.DataFrame, fmodel: FlorisModel, turbine_na
 
 
 def load_minute_df() -> pd.DataFrame:
-    """Load the 1 Hz fastlog for ``WTGS`` and return the minute DataFrame for the slide-12 window."""
-    # padded so the TI windows and direction gap fill at the window edges see data either side
-    load_start, load_end_excl = WINDOW_START - TI_WINDOW, WINDOW_END_EXCL + TI_WINDOW
-    fl_df = load_hot_fl_data(
-        data_dir=get_filestore_dir(),
-        wtg_numbers=[int(wtg[1:]) for wtg in WTGS],
-        start_dt=load_start,
-        end_dt_excl=load_end_excl,
-        extra_tags=[TOGGLE_COL, WD_COL, YAW_POS_COL],
+    """Load the 1 Hz fastlog for ``WTGS`` and return the minute DataFrame for the ``WINDOW_START`` window."""
+    fl_df = load_period_fl_df(
+        WTGS, start=WINDOW_START, end_excl=WINDOW_END_EXCL, fastlog_dirs=[get_filestore_dir()], extra_tags=[TOGGLE_COL]
     )
-    check_data_present(fl_df, wtgs=WTGS, start_dt=load_start, end_dt_excl=load_end_excl)
     minute_df = make_minute_df(fl_df, free_stream_wtg=FREE_STREAM_WTG, wtgs=WTGS)
     return minute_df.loc[(minute_df.index >= WINDOW_START) & (minute_df.index < WINDOW_END_EXCL)]
 

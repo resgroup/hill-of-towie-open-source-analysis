@@ -110,8 +110,15 @@ prefix. Log-on-change tags are forward-filled, but not across a pause in logging
 you need the status tags: they always have a value there. The loader caches by turbine and day and not by folder, so
 use a separate cache directory (`HOT_OPEN_CACHE_DIR`) if you ever keep two different copies of the same
 turbine-day. The first load of a turbine-day takes the best part of a minute; after that it comes from the cache.
-For months of training data it is quicker to read the tag files yourself: each is a parquet file indexed by
-`timestamp` with one value column.
+The loader also logs a `could not find <tag>` line for every tag a day folder does not hold. That is expected for
+the day-after folders of the scoring inputs, which hold the three status tags only.
+
+For months of training data it is quicker to read the tag files yourself. Each is a parquet file with one value
+column named after the tag and a time index in UTC without a time zone. The index is called `TimeStamp` in the
+`Wtc_TDI_*` files and `timestamp` in the `computed_*` files. The files are not at 1 Hz: a tag is logged when it
+changes, so power has several samples a second and a status tag may have one a day. If you build minute values
+this way, check them against `make_minute_df` on a day or two, so that your training features match the ones
+you will compute for the scoring days.
 
 ### Tags that matter
 
@@ -127,7 +134,7 @@ For months of training data it is quicker to read the tag files yourself: each i
 | `computed_driver_pre_processed_yaw_direction_true_degrees` | Measured yaw direction (where the rotor faces), true north. | yes |
 | `Wtc_TDI_ActLimit_Power` | Active power limit, kW. 2,300 or more when the turbine is not limited. | yes |
 | `Wtc_TDI_PowerRed_PowerRed` | 1 while the turbine is reducing power, else 0. | yes |
-| `Wtc_TDI_GenState_GenState` | Generator state; `LargeOnGrd` in normal production. Not used by the scorer. | yes |
+| `Wtc_TDI_GenState_GenState` | Generator state; `LargeOnGrd` in normal production. Not used by the scorer or by `make_minute_df`. | yes |
 | `computed_core_post_processed_core_wake_steering_offset_degrees` | Wake steering yaw offset the controller computes. Positive is counter-clockwise seen from above. Zero when it wants no steering. It is computed on toggle-off minutes too, but only acted on when the toggle is on. | no |
 | `computed_driver_post_processed_yaw_target_degrees` | Yaw target including steering. In the turbine's own north frame, not true north. | no |
 | `computed_driver_post_processed_toggle_state` | 1 when the DY controller is in charge, 0 when it is not. | no |
@@ -136,7 +143,11 @@ For months of training data it is quicker to read the tag files yourself: each i
 when the rotor is turned clockwise (seen from above) from the wind. In the datapack the steering offset tag has
 the opposite sign convention, so a commanded offset of +10° shows up as a misalignment of about −10°, and the yaw
 direction lags the command and moves in steps. The measured misalignment is what the turbine actually did, and it
-is all you have on scoring days. `hot_open.wake_model_challenge.minute_data.make_minute_df` computes a per-minute misalignment this way.
+is all you have on scoring days. `hot_open.wake_model_challenge.minute_data.make_minute_df` computes a per-minute
+misalignment this way.
+
+FLORIS and PyWake both take yaw as positive counter-clockwise seen from above, the opposite of this misalignment,
+so pass them the negative of it.
 
 ### The ZXTM LiDAR on T07
 
@@ -158,6 +169,39 @@ the example assumes T07 faces T03's wind direction. Geometry, as confirmed by ZX
   magnitude: never negative.
 - The minute mean is the mean of the high-resolution (`Wind_` file) values in the minute, bad values removed
   (`hot_open.wake_model_challenge.zxtm.zxtm_minute_means`).
+
+## Working from the installed package
+
+Everything a model needs that does not depend on the wake model is in the `hot-open` package
+(`pip install hot-open`), under `hot_open.wake_model_challenge`, so you do not need a clone of this repository:
+
+| Module | What it gives you |
+|---|---|
+| `scoring` | The pairs, periods and filter constants; `submission_template`, `write_submission`, `read_submission`; `score_training`. |
+| `minute_data` | `scoring_minute_df`: one row per submission minute from the scoring-day inputs, with the free-stream inputs, the upstream turbine's power and yaw misalignment, and whether the minute passes the upstream part of the scored-minute filter. `upstream_minute_df` does the same for any one period, and `make_minute_df` for any turbines. |
+| `layout` | `turbine_xy`: turbine positions in metres, true north up; `aligned_wind_direction_and_distance` for a pair. |
+| `zxtm` | `probe_points`: where the ZXTM values are measured, for any wake model to sample; `los_magnitude`; the measured minute means. |
+| `truth` | `training_truth`: the measured values for a pair and period in the datapack, for `score_training`. |
+
+```python
+from pathlib import Path
+from hot_open.wake_model_challenge.minute_data import scoring_minute_df
+
+minutes = scoring_minute_df(fastlog_dirs=[Path("<scoring inputs>/turbine_fastlog/Filestore")])
+```
+
+`hot_open` keeps its files in three folders, by default under `~/temp/hill-of-towie-open-source-analysis/`. Set
+these environment variables, or put them in a `.env` file where you run from, to move them:
+
+| Variable | What it holds |
+|---|---|
+| `HOT_OPEN_DATA_DIR` | The datapack. Files are downloaded from Zenodo into it when first needed. |
+| `HOT_OPEN_CACHE_DIR` | Caches of loaded data; safe to delete. |
+| `HOT_OPEN_OUTPUT_DIR` | Script outputs. |
+| `HOT_OPEN_FILESTORE_DIR` | An existing datapack fastlog `Filestore` folder, if it is not under the data folder. |
+
+The FLORIS worked example below is not in the package. It lives in this folder of the repository, together with
+its FLORIS input files in [`floris_inputs/`](floris_inputs), and needs a clone to run.
 
 ## What to submit
 
@@ -183,6 +227,19 @@ from hot_open.wake_model_challenge.scoring import read_submission
 
 read_submission(Path("submission.csv"))  # raises ValueError with the reason if it is not valid
 ```
+
+To build one in Python, start from the blank template, fill in the value columns and write it:
+
+```python
+from pathlib import Path
+from hot_open.wake_model_challenge.scoring import submission_template, write_submission
+
+submission = submission_template()  # one row per minute, indexed by UTC time, with the pair filled in
+# fill submission["downstream_power_kW"] and, in T03 -> T07 rows, the two LOS columns
+write_submission(submission, Path("submission.csv"))  # validates, then writes
+```
+
+The blank template CSV is also installed with the package, at `hot_open.wake_model_challenge.scoring.TEMPLATE_PATH`.
 
 ## How it is scored
 
@@ -285,10 +342,15 @@ uv sync --group wake-model-challenge
 uv run python -m scripts.wake_model_challenge_2026.example_submission --fastlog-dir "<scoring inputs>/turbine_fastlog/Filestore"
 ```
 
-Run it from the repository root. Add any other packages your own method needs with `uv pip install`.
+It needs a clone of the repository: run it from the repository root. Add any other packages your own method needs
+with `uv pip install`.
 
-It writes `submission.csv` to the output directory (`HOT_OPEN_OUTPUT_DIR`, see the top-level README) and takes a
-few minutes.
+It writes `submission.csv` to the output directory (`HOT_OPEN_OUTPUT_DIR`) and takes a few minutes.
+
+The factor `k` is fitted so the model matches the upstream turbine's own power. That corrects the nacelle
+anemometer for the upstream turbine, but it does not mean the downstream prediction improves: on the training
+night of 2026-02-20 a fitted `k` made the T07 power error larger than `k` = 1. Check a choice like this with
+`score_training` before relying on it.
 
 The other scripts show the model against measurements in the datapack period, on the night of 2026-02-20:
 

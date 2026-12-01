@@ -1,0 +1,200 @@
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from hot_open.wedowind import minute_data
+from hot_open.wedowind.minute_data import (
+    ACT_LIMIT_COL,
+    MIN_ACT_LIMIT_HEADROOM_KW,
+    POWER_COL,
+    POWER_FFILL_LIMIT_S,
+    POWER_RED_COL,
+    TI_WINDOW,
+    TOGGLE_COL,
+    WD_COL,
+    WS_COL,
+    YAW_POS_COL,
+    check_data_present,
+    fastlog_dir_for,
+    fill_short_direction_gaps,
+    load_period_fl_df,
+    make_minute_df,
+    normal_minutes,
+    rolling_circular_mean_degrees,
+    rolling_turbulence_intensity,
+    yaw_misalignment,
+)
+from tests.synthetic_fastlog import one_hz_fl_df, unpadded
+
+WINDOW_START = pd.Timestamp("2026-02-20 00:00", tz="UTC")
+WTGS = ["T01", "T03", "T07"]
+
+
+def test_check_data_present_names_turbine_and_day() -> None:
+    """A day with no power for one turbine must be a hard error naming that turbine and day."""
+    index = pd.date_range(WINDOW_START, periods=3, freq="D", name="timestamp")
+    fl_df = pd.concat(
+        {wtg: pd.DataFrame({POWER_COL: [800.0, 800.0, 800.0]}, index=index) for wtg in WTGS},
+        axis=1,
+    )
+    fl_df.loc[index[1], ("T07", POWER_COL)] = np.nan
+
+    with pytest.raises(ValueError, match="T07 on 2026-02-21"):
+        check_data_present(fl_df, wtgs=WTGS, start_dt=index[0], end_dt_excl=index[-1] + pd.Timedelta(days=1))
+
+
+def test_fill_short_direction_gaps_wraps_north_and_skips_long_gaps() -> None:
+    """A short gap across north must fill the short way round; a gap of 10 minutes or more stays NaN."""
+    index = pd.date_range(WINDOW_START, periods=30, freq="1min")
+    wd = pd.Series(np.nan, index=index)
+    wd.iloc[0], wd.iloc[4] = 350.0, 10.0  # 3-minute gap across north
+    wd.iloc[5:10] = 20.0
+    wd.iloc[20:] = 40.0  # 10-minute gap from minute 10 to 19
+
+    filled = fill_short_direction_gaps(wd)
+
+    np.testing.assert_allclose(filled.iloc[:5], [350.0, 355.0, 0.0, 5.0, 10.0], atol=1e-9)
+    assert filled.iloc[10:20].isna().all()
+    assert (filled.iloc[20:] == 40.0).all()
+
+
+def test_rolling_turbulence_intensity_is_ten_minute_std_over_mean() -> None:
+    """TI must be the 1 Hz std over mean of the centred 10-minute window, not of a single minute."""
+    index = pd.date_range(WINDOW_START, periods=30 * 60, freq="1s")
+    ws = pd.Series(np.where(np.arange(len(index)) // 60 % 2 == 0, 7.0, 9.0), index=index)  # alternates each minute
+    at = pd.DatetimeIndex([WINDOW_START + pd.Timedelta(minutes=15)])
+
+    ti = rolling_turbulence_intensity(ws, at=at)
+
+    window = ws[(ws.index > at[0] - pd.Timedelta(minutes=5)) & (ws.index <= at[0] + pd.Timedelta(minutes=5))]
+    assert ti.iloc[0] == pytest.approx(window.std() / window.mean())
+    assert ti.iloc[0] == pytest.approx(1.0 / 8.0, rel=0.01)
+
+
+def test_yaw_misalignment_wraps_across_north() -> None:
+    """Yaw position minus wind direction must take the short way round north, keeping its sign."""
+    misalignment = yaw_misalignment(yaw_pos=pd.Series([5.0, 355.0, 200.0]), wd=pd.Series([355.0, 5.0, 209.0]))
+
+    np.testing.assert_allclose(misalignment, [10.0, -10.0, -9.0])
+
+
+def test_rolling_circular_mean_degrees_averages_across_north() -> None:
+    """Directions either side of north must average to north, not to 180 deg; part-empty edge windows give NaN."""
+    index = pd.date_range(WINDOW_START, periods=20 * 60, freq="1s")
+    wd = pd.Series(np.tile([350.0, 10.0], len(index) // 2), index=index)
+
+    smoothed = rolling_circular_mean_degrees(wd, window=pd.Timedelta(minutes=5))
+
+    middle = smoothed.iloc[5 * 60 : 15 * 60]
+    np.testing.assert_allclose((middle + 180) % 360 - 180, 0.0, atol=1e-6)
+    assert np.isnan(smoothed.iloc[0])  # half-empty window at the edge
+
+
+def test_make_minute_df_takes_the_free_stream_from_any_turbine_and_needs_no_toggle_tag() -> None:
+    """Scoring-day fastlog has no toggle tag and no T01, so the truth builder takes direction and speed from T03."""
+    fl_df = (
+        one_hz_fl_df(wtgs=WTGS, start=WINDOW_START, n_minutes=2)
+        .drop(columns=["T01"], level=0)
+        .drop(columns=TOGGLE_COL, level=1)
+    )
+    fl_df[("T03", WD_COL)] = 215.0
+    fl_df[("T03", WS_COL)] = 9.0
+
+    minute_df = make_minute_df(fl_df, free_stream_wtg="T03", wtgs=["T03", "T07"])
+
+    middle = minute_df.loc[WINDOW_START : WINDOW_START + pd.Timedelta(minutes=1)]
+    np.testing.assert_allclose(middle["wd"], 215.0)
+    np.testing.assert_allclose(middle["ws_raw"], 9.0)
+    assert middle[["T03_normal", "T07_normal"]].all().all()
+    assert not any("toggle" in col or col.startswith("T01") for col in minute_df.columns)
+
+
+def test_make_minute_df_yaw_position_is_circular_mean_and_needs_every_second() -> None:
+    """The yaw position that orients the ZXTM cone must average across north and be NaN with a missing second."""
+    fl_df = one_hz_fl_df(wtgs=WTGS, start=WINDOW_START, n_minutes=2)
+    first_minute = (fl_df.index >= WINDOW_START) & (fl_df.index < WINDOW_START + pd.Timedelta(minutes=1))
+    fl_df.loc[first_minute, ("T07", YAW_POS_COL)] = np.tile([350.0, 10.0], first_minute.sum() // 2)
+    fl_df.loc[WINDOW_START + pd.Timedelta(minutes=1, seconds=30), ("T07", YAW_POS_COL)] = np.nan
+
+    minute_df = unpadded(make_minute_df(fl_df, free_stream_wtg="T01", wtgs=WTGS), fl_df=fl_df)
+
+    first = minute_df["T07_yaw_position"].iloc[0]
+    assert min(first, 360 - first) == pytest.approx(0, abs=1e-6)
+    assert np.isnan(minute_df["T07_yaw_position"].iloc[1])
+    assert minute_df["T03_yaw_position"].iloc[1] == pytest.approx(209.0)
+
+
+def _status_frame(*, power: float, act_limit: float) -> tuple[pd.DatetimeIndex, pd.DataFrame]:
+    index = pd.date_range("2026-07-31 00:00", periods=180, freq="1s", tz="UTC")
+    return index, pd.DataFrame({POWER_COL: power, ACT_LIMIT_COL: act_limit, POWER_RED_COL: 0.0}, index=index)
+
+
+def test_normal_minutes_need_power_and_rated_act_limit_every_second() -> None:
+    """One second below rated or without power spoils its minute; a missing ActLimit counts as not limited."""
+    index, d = _status_frame(power=600.0, act_limit=2300.0)
+    d.loc[index[70], ACT_LIMIT_COL] = 2299.0
+    d.loc[index[130], POWER_COL] = 0.0
+    d.loc[index[:60], ACT_LIMIT_COL] = np.nan
+
+    assert normal_minutes(d, wtg="T14").tolist() == [True, False, False]
+
+
+@pytest.mark.parametrize("wtg", ["T14", "T11"])
+def test_normal_minutes_need_the_power_reduction_flag_clear_every_second(wtg: str) -> None:
+    """One second with PowerRed set spoils its minute on any turbine; a missing PowerRed counts as not limited."""
+    index, d = _status_frame(power=600.0, act_limit=2300.0)
+    d.loc[index[70], POWER_RED_COL] = 1.0
+    d.loc[index[120:], POWER_RED_COL] = np.nan
+
+    assert normal_minutes(d, wtg=wtg).tolist() == [True, False, True]
+
+
+def test_normal_minutes_for_t11_need_act_limit_headroom_above_power() -> None:
+    """T11's ActLimit follows its power, so it needs MIN_ACT_LIMIT_HEADROOM_KW above the power, not rated."""
+    index, d = _status_frame(power=600.0, act_limit=600.0 + MIN_ACT_LIMIT_HEADROOM_KW)
+    d.loc[index[70], ACT_LIMIT_COL] = 600.0 + MIN_ACT_LIMIT_HEADROOM_KW - 1
+
+    assert normal_minutes(d, wtg="T11").tolist() == [True, False, True]
+    assert normal_minutes(d, wtg="T14").tolist() == [False, False, False]
+
+
+def test_fastlog_dir_for_returns_the_first_directory_with_the_turbine_day(tmp_path: Path) -> None:
+    """A turbine's period is read from the first directory holding its serial and day; none is a clear error."""
+    day = pd.Timestamp("2026-02-20", tz="UTC")
+    first, second = tmp_path / "a", tmp_path / "b"
+    (first / "FL" / "HOT" / "2304516" / "2026-02-20").mkdir(parents=True)
+    (second / "FL" / "HOT" / "2304512" / "2026-02-20").mkdir(parents=True)
+
+    assert fastlog_dir_for("T03", day=day, fastlog_dirs=[first, second]) == second
+    assert fastlog_dir_for("T07", day=day, fastlog_dirs=[first, second]) == first
+    with pytest.raises(FileNotFoundError, match=r"T11 \(2304520\) on 2026-02-20"):
+        fastlog_dir_for("T11", day=day, fastlog_dirs=[first, second])
+
+
+def test_load_period_fl_df_loads_from_midnight_and_forward_fills_status_and_power(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Status tags the loader dropped fill forward without limit; power only across a short logging pause."""
+    start = pd.Timestamp("2026-02-20 03:00", tz="UTC")
+    end_excl = start + pd.Timedelta(minutes=5)
+    (tmp_path / "FL" / "HOT" / "2304512" / "2026-02-20").mkdir(parents=True)
+    calls = []
+
+    def fake_load(*, data_dir: Path, start_dt: pd.Timestamp, end_dt_excl: pd.Timestamp, **_: object) -> pd.DataFrame:
+        calls.append((data_dir, start_dt, end_dt_excl))
+        index = pd.date_range(start_dt, end_dt_excl, freq="1s", inclusive="left")
+        d = pd.DataFrame({POWER_COL: 800.0, ACT_LIMIT_COL: 2300.0, POWER_RED_COL: 0.0}, index=index)
+        d.loc[index[100:], [ACT_LIMIT_COL, POWER_RED_COL]] = np.nan
+        d.loc[index[200 : 200 + POWER_FFILL_LIMIT_S + 2], POWER_COL] = np.nan
+        return pd.concat({"T03": d}, axis=1)
+
+    monkeypatch.setattr(minute_data, "load_hot_fl_data", fake_load)
+
+    fl_df = load_period_fl_df(["T03"], start=start, end_excl=end_excl, fastlog_dirs=[tmp_path])
+
+    assert calls == [(tmp_path, pd.Timestamp("2026-02-20 00:00", tz="UTC"), end_excl + TI_WINDOW)]
+    assert fl_df[("T03", ACT_LIMIT_COL)].eq(2300.0).all()
+    assert fl_df[("T03", POWER_RED_COL)].eq(0.0).all()
+    assert fl_df[("T03", POWER_COL)].isna().sum() == 2

@@ -3,7 +3,8 @@
 The model is built from public information only: Zenodo turbine metadata, a generic PyWake turbine
 (see ``make_turbine_yaml.py``) and FLORIS default wake parameters (``floris_inputs/hot_public.yaml``).
 
-Per minute, the free stream is ``k`` times T01's nacelle anemometer wind speed, T01's DY consensus
+The minute data comes from ``hot_open.wedowind.minute_data``. Per minute, the free stream is ``k`` times
+T01's nacelle anemometer wind speed, T01's DY consensus
 wind direction (gaps under 10 minutes interpolated) and a centred 10-minute TI from T01's 1 Hz
 anemometer. T03 gets its measured yaw misalignment (yaw position minus its own DY consensus wind
 direction, smoothed over a centred 5 minutes) and every other turbine zero yaw. ``k`` is fitted so
@@ -15,7 +16,7 @@ Run with ``uv sync --group wedowind`` first.
 """
 
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
@@ -27,9 +28,18 @@ from floris import FlorisModel, TimeSeries
 from geographiclib.geodesic import Geodesic
 from scipy.optimize import brentq
 
-from hot_open.circular_math import circ_mean_resample_degrees
 from hot_open.fastlog_helpers import load_hot_fl_data
 from hot_open.settings import get_filestore_dir
+from hot_open.wedowind.minute_data import (
+    FREE_STREAM_COLS,
+    RATED_POWER_KW,
+    TI_WINDOW,
+    TOGGLE_COL,
+    WD_COL,
+    YAW_POS_COL,
+    check_data_present,
+    make_minute_df,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -46,27 +56,9 @@ WTGS = [FREE_STREAM_WTG, CALIBRATION_WTG, PREDICTION_WTG]
 WINDOW_START = pd.Timestamp("2026-02-20 00:00", tz="UTC")
 WINDOW_END_EXCL = pd.Timestamp("2026-02-20 04:20", tz="UTC")
 
-POWER_COL = "ActPower_Value"
-WS_COL = "AcWindSp_AcWindSp"
-GEN_STATE_COL = "GenState_GenState"
-ACT_LIMIT_COL = "ActLimit_Power"
-POWER_RED_COL = "PowerRed_PowerRed"
-TOGGLE_COL = "computed_driver_post_processed_toggle_state"
-WD_COL = "computed_core_post_processed_consensus_wind_direction_true_degrees"
-YAW_POS_COL = "computed_driver_pre_processed_yaw_direction_true_degrees"
-
-ON_GRID_GEN_STATE = "LargeOnGrd"
-RATED_POWER_KW = 2300.0
-SECONDS_PER_MINUTE = 60
 STEERING_SECTOR_DEG = (192.0, 224.0)
-TI_CLIP = (0.03, 0.25)
-TI_WINDOW = pd.Timedelta(minutes=10)
-TI_MIN_SAMPLE_FRACTION = 0.9
-MAX_WD_GAP = pd.Timedelta(minutes=10)
-MISALIGNMENT_WD_WINDOW = pd.Timedelta(minutes=5)
 WIND_SHEAR = 0.12
 K_BOUNDS = (0.7, 1.3)
-FREE_STREAM_COLS = ["ws_raw", "wd", "ti"]
 
 
 def local_east_north(
@@ -201,113 +193,6 @@ def fit_toggle_off_k(*, minute_df: pd.DataFrame, fmodel: FlorisModel, turbine_na
     return k
 
 
-def check_data_present(
-    fl_df: pd.DataFrame, *, wtgs: list[str], start_dt: pd.Timestamp, end_dt_excl: pd.Timestamp
-) -> None:
-    present = set(fl_df.columns.get_level_values(0))
-    for wtg in wtgs:
-        for day in pd.date_range(start_dt.floor("D"), end_dt_excl, freq="D", inclusive="left"):
-            day_power = (
-                fl_df.loc[(fl_df.index >= day) & (fl_df.index < day + pd.Timedelta(days=1)), (wtg, POWER_COL)]
-                if wtg in present
-                else pd.Series(dtype=float)
-            )
-            if day_power.notna().sum() == 0:
-                msg = f"no fastlog power data for {wtg} on {day.date()}"
-                raise ValueError(msg)
-
-
-def fill_short_direction_gaps(wd: pd.Series, *, max_gap: pd.Timedelta = MAX_WD_GAP) -> pd.Series:
-    """Linearly interpolate interior NaN runs in a regular direction series (degrees) shorter than ``max_gap``.
-
-    Interpolation is on the unwrapped angle, so a gap across north takes the short way round.
-    """
-    valid = wd.notna()
-    unwrapped = pd.Series(np.nan, index=wd.index)
-    unwrapped[valid] = np.rad2deg(np.unwrap(np.deg2rad(wd[valid].to_numpy())))
-    filled = unwrapped.interpolate(method="time", limit_area="inside")
-
-    run_id = valid.cumsum()
-    run_length = (~valid).groupby(run_id).transform("sum")
-    step = wd.index.to_series().diff().median()
-    too_long = ~valid & (run_length * step >= max_gap)
-    filled[too_long] = np.nan
-    return filled % 360
-
-
-def rolling_turbulence_intensity(ws_1hz: pd.Series, *, at: pd.DatetimeIndex) -> pd.Series:
-    """Return TI at times ``at``: std / mean of the 1 Hz wind speed over a ``TI_WINDOW`` window centred on each time.
-
-    Windows with fewer than ``TI_MIN_SAMPLE_FRACTION`` of their samples give NaN.
-    """
-    min_periods = int(TI_MIN_SAMPLE_FRACTION * TI_WINDOW.total_seconds())
-    rolling = ws_1hz.rolling(TI_WINDOW, center=True, min_periods=min_periods)
-    ti = rolling.std() / rolling.mean()
-    return ti.reindex(at)
-
-
-def rolling_circular_mean_degrees(wd_1hz: pd.Series, *, window: pd.Timedelta) -> pd.Series:
-    """Return the circular mean of a 1 Hz direction series (degrees) over a ``window`` window centred on each time.
-
-    Windows with fewer than ``TI_MIN_SAMPLE_FRACTION`` of their samples give NaN.
-    """
-    min_periods = int(TI_MIN_SAMPLE_FRACTION * window.total_seconds())
-    radians = np.deg2rad(wd_1hz)
-    sin_mean = np.sin(radians).rolling(window, center=True, min_periods=min_periods).mean()
-    cos_mean = np.cos(radians).rolling(window, center=True, min_periods=min_periods).mean()
-    return pd.Series(np.rad2deg(np.arctan2(sin_mean, cos_mean)) % 360, index=wd_1hz.index)
-
-
-def yaw_misalignment(*, yaw_pos: pd.Series, wd: pd.Series) -> pd.Series:
-    """Return ``yaw_pos - wd`` in degrees, wrapped to [-180, 180)."""
-    return (yaw_pos - wd + 180) % 360 - 180
-
-
-def make_minute_df(
-    fl_df: pd.DataFrame, *, free_stream_wtg: str = FREE_STREAM_WTG, wtgs: Sequence[str] = WTGS
-) -> pd.DataFrame:
-    """Aggregate the 1 Hz fastlog to one row per minute with free-stream inputs and per-turbine power and flags.
-
-    The free-stream columns come from ``free_stream_wtg``; the per-turbine columns are made for each of ``wtgs``.
-    ``{wtg}_yaw_misalignment`` is the minute mean of the 1 Hz misalignment against the turbine's own consensus
-    wind direction smoothed over a centred ``MISALIGNMENT_WD_WINDOW``, NaN unless every second is present.
-    ``{wtg}_yaw_position`` is the circular minute mean of the yaw position, likewise NaN unless every second is
-    present. The toggle columns are only made for turbines whose fastlog has the toggle tag. The yaw, direction
-    and toggle tags are logged on change and forward-filled by ``load_hot_fl_data`` up to explicit NaNs and logger
-    outages, so the per-second checks here catch those gaps, not unchanged values.
-    """
-    one_min = pd.Timedelta(minutes=1)
-    fs = fl_df[free_stream_wtg]
-    minute_df = pd.DataFrame(
-        {
-            "ws_raw": fs[WS_COL].resample(one_min).mean(),
-            "wd": fill_short_direction_gaps(
-                circ_mean_resample_degrees(fs[[WD_COL]], resample_timedelta=one_min)[WD_COL]
-            ),
-        }
-    )
-    minute_midpoints = minute_df.index + one_min / 2
-    ti = rolling_turbulence_intensity(fs[WS_COL], at=minute_midpoints)
-    minute_df["ti"] = ti.clip(*TI_CLIP).to_numpy()
-    for wtg in wtgs:
-        d = fl_df[wtg]
-        normal = (d[POWER_COL] > 0) & d[GEN_STATE_COL].eq(ON_GRID_GEN_STATE) & (d[ACT_LIMIT_COL] >= RATED_POWER_KW)
-        smoothed_wd = rolling_circular_mean_degrees(d[WD_COL], window=MISALIGNMENT_WD_WINDOW)
-        misalignment = yaw_misalignment(yaw_pos=d[YAW_POS_COL], wd=smoothed_wd).resample(one_min)
-        minute_df[f"{wtg}_power"] = d[POWER_COL].resample(one_min).mean()
-        minute_df[f"{wtg}_normal"] = normal.resample(one_min).sum() == SECONDS_PER_MINUTE
-        if TOGGLE_COL in d.columns:
-            toggle = d[TOGGLE_COL].resample(one_min)
-            full_toggle_minute = toggle.count() == SECONDS_PER_MINUTE
-            minute_df[f"{wtg}_toggle_off"] = (toggle.max() == 0) & full_toggle_minute
-            minute_df[f"{wtg}_toggle_on"] = (toggle.min() == 1) & full_toggle_minute
-            minute_df[f"{wtg}_toggle_mean"] = toggle.mean()
-        minute_df[f"{wtg}_yaw_misalignment"] = misalignment.mean().where(misalignment.count() == SECONDS_PER_MINUTE)
-        yaw_pos = circ_mean_resample_degrees(d[[YAW_POS_COL]], resample_timedelta=one_min)[YAW_POS_COL]
-        minute_df[f"{wtg}_yaw_position"] = yaw_pos.where(d[YAW_POS_COL].resample(one_min).count() == SECONDS_PER_MINUTE)
-    return minute_df
-
-
 def load_minute_df() -> pd.DataFrame:
     """Load the 1 Hz fastlog for ``WTGS`` and return the minute DataFrame for the slide-12 window."""
     # padded so the TI windows and direction gap fill at the window edges see data either side
@@ -320,7 +205,7 @@ def load_minute_df() -> pd.DataFrame:
         extra_tags=[TOGGLE_COL, WD_COL, YAW_POS_COL],
     )
     check_data_present(fl_df, wtgs=WTGS, start_dt=load_start, end_dt_excl=load_end_excl)
-    minute_df = make_minute_df(fl_df)
+    minute_df = make_minute_df(fl_df, free_stream_wtg=FREE_STREAM_WTG, wtgs=WTGS)
     return minute_df.loc[(minute_df.index >= WINDOW_START) & (minute_df.index < WINDOW_END_EXCL)]
 
 

@@ -3,8 +3,8 @@
 The truth has one row per submission minute with the columns ``scoring.TRUTH_COLS``: the pair, the upstream
 turbine's consensus wind direction, nacelle wind speed and power, both turbines' normal-operation flags, the
 downstream turbine's power and, for the LiDAR pair, the ZXTM 126 m hub-height Left and Right LOS minute means.
-Direction, speed and power are as ``hot_floris.make_minute_df`` with the upstream turbine as the free stream; LOS
-minute means as ``zxtm_probes.zxtm_minute_means``.
+Direction, speed and power are as ``hot_open.wedowind.minute_data.make_minute_df`` with the upstream turbine as the
+free stream; LOS minute means as ``zxtm_probes.zxtm_minute_means``.
 
 A turbine operates normally in a minute (``normal_minutes``) when it makes power every second and is never known to
 be power limited: its power reduction flag ``PowerRed_PowerRed`` set, or ``ActLimit_Power`` below rated or, for
@@ -12,8 +12,8 @@ T11, whose ``ActLimit_Power`` follows its power in the scoring periods, less tha
 above its power. The loader stops forward-filling at any second without a power or wind speed sample, so on a quiet
 turbine it drops ``ActLimit_Power`` and ``PowerRed_PowerRed``, which are logged on change, until their next change.
 Each period is therefore loaded from midnight, where the loader has a value for both, and they are forward-filled
-again here; a value still missing counts as not limited. Power is forward-filled across logging pauses up to
-``POWER_FFILL_LIMIT_S``.
+again by ``load_period_fl_df``; a value still missing counts as not limited. Power is forward-filled across logging
+pauses up to ``POWER_FFILL_LIMIT_S``.
 
 It only runs where the scoring-day fastlog and ZXTM files are available; they are not in the public datapack, and
 the truth file is not published. The DY toggle-state tag is not needed. Fastlog tags are logged on change, so each
@@ -42,9 +42,9 @@ from pathlib import Path
 
 import pandas as pd
 
-from hot_open.fastlog_helpers import load_hot_fl_data
 from hot_open.lidar_helpers import load_zx_lidar_fl_data
 from hot_open.settings import get_data_dir, get_filestore_dir, get_out_dir
+from hot_open.wedowind.minute_data import load_period_fl_df, make_minute_df, normal_minutes
 from hot_open.wedowind.scoring import (
     DOWNSTREAM_NORMAL_COL,
     DOWNSTREAM_POWER_COL,
@@ -61,83 +61,11 @@ from hot_open.wedowind.scoring import (
     submission_timestamps,
 )
 from scripts.logger import setup_logger
-from scripts.wedowind_wake_model_2026.hot_floris import (
-    ACT_LIMIT_COL,
-    POWER_COL,
-    POWER_RED_COL,
-    RATED_POWER_KW,
-    SECONDS_PER_MINUTE,
-    TI_WINDOW,
-    WD_COL,
-    YAW_POS_COL,
-    check_data_present,
-    make_minute_df,
-)
 from scripts.wedowind_wake_model_2026.zxtm_probes import HUB_HEIGHT_M, ZXTM_UNIT_ID, zxtm_minute_means
 
 logger = logging.getLogger(__name__)
 
 LOS_RANGE_M = 126.0
-SERIAL_OFFSET = 2304509
-HEADROOM_NORMAL_WTGS = frozenset({"T11"})
-MIN_ACT_LIMIT_HEADROOM_KW = 50.0
-POWER_FFILL_LIMIT_S = 5
-
-
-def fastlog_dir_for(wtg: str, *, day: pd.Timestamp, fastlog_dirs: list[Path]) -> Path:
-    serial = int(wtg[1:]) + SERIAL_OFFSET
-    for fastlog_dir in fastlog_dirs:
-        if (fastlog_dir / "FL" / "HOT" / str(serial) / f"{day:%Y-%m-%d}").is_dir():
-            return fastlog_dir
-    msg = f"no fastlog for {wtg} ({serial}) on {day:%Y-%m-%d} in {fastlog_dirs}"
-    raise FileNotFoundError(msg)
-
-
-def normal_minutes(wtg_fl_df: pd.DataFrame, *, wtg: str) -> pd.Series:
-    """Return per minute whether the turbine made power every second and was never known to be power limited.
-
-    ``wtg_fl_df`` is one turbine's 1 Hz fastlog with ``ActLimit_Power`` and ``PowerRed_PowerRed`` already
-    forward-filled; a missing value of either counts as not limited.
-    """
-    act_limit, power = wtg_fl_df[ACT_LIMIT_COL], wtg_fl_df[POWER_COL]
-    limited = wtg_fl_df[POWER_RED_COL] > 0
-    if wtg in HEADROOM_NORMAL_WTGS:
-        limited |= act_limit - power < MIN_ACT_LIMIT_HEADROOM_KW
-    else:
-        limited |= act_limit < RATED_POWER_KW
-    normal = (power > 0) & ~limited
-    return normal.resample(pd.Timedelta(minutes=1)).sum() == SECONDS_PER_MINUTE
-
-
-def load_period_fl_df(
-    wtgs: list[str], *, start: pd.Timestamp, end_excl: pd.Timestamp, fastlog_dirs: list[Path]
-) -> pd.DataFrame:
-    """Return the 1 Hz fastlog of ``wtgs`` for one scoring period, with the status tags and power forward-filled.
-
-    It starts at the midnight before ``start`` and runs ``TI_WINDOW`` past ``end_excl``.
-    """
-    # padded so the direction smoothing and gap fill at the period edges see data either side, and from midnight
-    # so the status tags have a value to forward-fill into the period
-    load_start, load_end_excl = (start - TI_WINDOW).floor("D"), end_excl + TI_WINDOW
-    fl_df = pd.concat(
-        [
-            load_hot_fl_data(
-                data_dir=fastlog_dir_for(wtg, day=start, fastlog_dirs=fastlog_dirs),
-                wtg_numbers=[int(wtg[1:])],
-                start_dt=load_start,
-                end_dt_excl=load_end_excl,
-                extra_tags=[WD_COL, YAW_POS_COL],
-            )
-            for wtg in wtgs
-        ],
-        axis=1,
-    )
-    check_data_present(fl_df, wtgs=wtgs, start_dt=start, end_dt_excl=end_excl)
-    for wtg in wtgs:
-        for col in (ACT_LIMIT_COL, POWER_RED_COL):
-            fl_df[(wtg, col)] = fl_df[(wtg, col)].ffill()
-        fl_df[(wtg, POWER_COL)] = fl_df[(wtg, POWER_COL)].ffill(limit=POWER_FFILL_LIMIT_S)
-    return fl_df
 
 
 def truth_for_period(

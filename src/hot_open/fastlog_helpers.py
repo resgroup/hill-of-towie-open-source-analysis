@@ -64,11 +64,17 @@ def load_hot_fl_data(  # noqa: PLR0913
     end_dt_excl: pd.Timestamp,
     use_turbine_names: bool = True,  # if False serial numbers are used to identify turbines
     extra_tags: Sequence[str] | None = None,
+    tags: Sequence[str] | None = None,
 ) -> pd.DataFrame:
     """Load HOT fastlog data for specified turbines and time range from the filestore ``data_dir``.
 
     Returns a wide-format DataFrame with a MultiIndex column (turbine_name, tag). Only the configured
     filestore (``get_filestore_dir()``) is downloaded from Zenodo when it has no data.
+
+    ``tags`` loads only those tags instead of the default turbine tags, which is several times quicker;
+    ``extra_tags`` are added to either. Log-on-change tags are forward-filled only while power or wind
+    speed is logging, so keep ``ActPower_Value`` and ``AcWindSp_AcWindSp`` among ``tags`` to get the
+    same values as a full load.
     """
     filestore_dir = get_filestore_dir()
     if not (data_dir / "FL").exists():
@@ -88,12 +94,18 @@ def load_hot_fl_data(  # noqa: PLR0913
             )
             raise FileNotFoundError(msg)
     park_id = "HOT"
-    tags = [*_get_tag_list_from_park_id(park_id), *extra_tags] if extra_tags is not None else None
+    tags_to_load: list[str] | None
+    if tags is not None:
+        tags_to_load = [*tags, *(extra_tags or [])]
+    elif extra_tags is not None:
+        tags_to_load = [*_get_tag_list_from_park_id(park_id), *extra_tags]
+    else:
+        tags_to_load = None
     fl_df = get_fl_resampled(
         timebase_s=1,
         park_id=park_id,
         device_ids=[str(x + 2304509) for x in wtg_numbers],
-        tags=tags,
+        tags=tags_to_load,
         start_dt=start_dt,
         end_dt_excl=end_dt_excl,
         cache_dir=get_cache_dir(),
@@ -812,7 +824,7 @@ def upsample_and_ffill_stopping_at_nans(  # noqa: PLR0913
     # insert nans into df at the busy_tag_nan_times
     if busy_tag_nan_times is not None:
         # figure out busy_tag_nan_times which are not in the index of df
-        busy_tag_nan_times_to_add = busy_tag_nan_times.difference(tag_df.index.tolist())
+        busy_tag_nan_times_to_add = busy_tag_nan_times.difference(pd.DatetimeIndex(tag_df.index))
         # add nans to df at busy_tag_nan_times
         tag_df = tag_df.reindex(tag_df.index.union(busy_tag_nan_times_to_add))
     upsampling_factor = timebase_s * 1000 // (subsampling_timebase_ms)

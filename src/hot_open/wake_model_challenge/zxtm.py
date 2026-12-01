@@ -125,12 +125,17 @@ def zxtm_minute_means(zx_df: pd.DataFrame) -> pd.DataFrame:
     return means
 
 
+class NoZxtmDataError(ValueError):
+    """The ZXTM has no fastlog data in the period asked for."""
+
+
 def load_zxtm_minute_df(
     *, start_dt: pd.Timestamp, end_dt_excl: pd.Timestamp, lidar_dir: Path | None = None
 ) -> pd.DataFrame:
     """Load the ZXTM fastlog and return ``zxtm_minute_means`` for ``start_dt`` to ``end_dt_excl``.
 
-    ``lidar_dir`` defaults to ``lidar_data`` in the configured data directory.
+    ``lidar_dir`` defaults to ``lidar_data`` in the configured data directory. ``NoZxtmDataError`` is raised if the
+    ZXTM has no data in the period.
     """
     zx_df = load_zx_lidar_fl_data(
         data_dir=lidar_dir or get_data_dir() / "lidar_data",
@@ -141,7 +146,7 @@ def load_zxtm_minute_df(
     )
     if zx_df.empty:
         msg = f"no ZXTM {ZXTM_UNIT_ID} fastlog data from {start_dt} to {end_dt_excl}"
-        raise ValueError(msg)
+        raise NoZxtmDataError(msg)
     return zxtm_minute_means(zx_df)
 
 

@@ -4,8 +4,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from hot_open.wake_model_challenge import minute_data
 from hot_open.wake_model_challenge import truth as truth_module
-from hot_open.wake_model_challenge.minute_data import POWER_RED_COL
+from hot_open.wake_model_challenge.minute_data import POWER_COL, POWER_RED_COL, WD_COL
 from hot_open.wake_model_challenge.scoring import (
     DOWNSTREAM_NORMAL_COL,
     DOWNSTREAM_POWER_COL,
@@ -15,12 +16,19 @@ from hot_open.wake_model_challenge.scoring import (
     RIGHT_LOS_COL,
     TIMESTAMP_COL,
     TRUTH_COLS,
+    UPSTREAM_POWER_COL,
     UPSTREAM_WD_COL,
+    UPSTREAM_WS_COL,
     score_training,
     scored_minutes,
 )
-from hot_open.wake_model_challenge.truth import PUBLIC_DATA_END_EXCL, training_truth
-from hot_open.wake_model_challenge.zxtm import HUB_HEIGHT_M, LOS_RANGE_M, SEGMENT_LEVELS
+from hot_open.wake_model_challenge.truth import (
+    PUBLIC_DATA_END_EXCL,
+    UPSTREAM_SCORED_MINUTES_COL,
+    training_truth,
+    training_truth_10min,
+)
+from hot_open.wake_model_challenge.zxtm import HUB_HEIGHT_M, LOS_RANGE_M, SEGMENT_LEVELS, NoZxtmDataError
 from tests.synthetic_fastlog import PAD, one_hz_fl_df
 
 START = pd.Timestamp("2026-02-20 01:00", tz="UTC")
@@ -38,7 +46,7 @@ def _patch_loaders(monkeypatch: pytest.MonkeyPatch, *, wtgs: list[str]) -> pd.Da
         {(LOS_RANGE_M, HUB_HEIGHT_M, "Left"): 7.0, (LOS_RANGE_M, HUB_HEIGHT_M, "Right"): 6.0}, index=minutes
     )
     los.columns = los.columns.set_names(SEGMENT_LEVELS)
-    monkeypatch.setattr(truth_module, "load_period_fl_df", lambda *_, **__: fl_df)
+    monkeypatch.setattr(minute_data, "load_period_fl_df", lambda *_, **__: fl_df)
     monkeypatch.setattr(truth_module, "load_zxtm_minute_df", lambda **_: los)
     return fl_df
 
@@ -97,7 +105,7 @@ def test_training_truth_refuses_a_period_after_the_public_datapack(
         msg = "no data may be loaded for a refused period"
         raise AssertionError(msg)
 
-    monkeypatch.setattr(truth_module, "load_period_fl_df", no_load)
+    monkeypatch.setattr(minute_data, "load_period_fl_df", no_load)
     monkeypatch.setattr(truth_module, "load_zxtm_minute_df", no_load)
 
     with pytest.raises(ValueError, match="only built for the public datapack"):
@@ -149,4 +157,105 @@ def test_training_truth_needs_timezone_aware_times() -> None:
             start=pd.Timestamp("2026-02-20 01:00"),
             end_excl=pd.Timestamp("2026-02-20 02:00"),
             fastlog_dirs=[],
+        )
+
+
+def test_training_truth_leaves_los_empty_where_the_zxtm_has_no_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A long training period may include days without ZXTM data; they must not stop the power truth."""
+    _patch_loaders(monkeypatch, wtgs=["T03", "T07"])
+
+    def no_data(**_: object) -> pd.DataFrame:
+        msg = "no ZXTM 5060 fastlog data"
+        raise NoZxtmDataError(msg)
+
+    monkeypatch.setattr(truth_module, "load_zxtm_minute_df", no_data)
+
+    truth = training_truth(
+        PAIRS_BY_NAME["T03->T07"], start=START, end_excl=END_EXCL, fastlog_dirs=[tmp_path], lidar_dir=tmp_path
+    )
+
+    assert truth[[LEFT_LOS_COL, RIGHT_LOS_COL]].isna().all(axis=None)
+    np.testing.assert_allclose(truth[DOWNSTREAM_POWER_COL], 800.0)
+
+
+def _patch_ten_minute_loaders(monkeypatch: pytest.MonkeyPatch, *, start: pd.Timestamp, n_minutes: int) -> pd.DataFrame:
+    """Synthetic T07 fastlog in the T07 -> T08 window and T08 10-minute SCADA; returns the fastlog to edit."""
+    fl_df = one_hz_fl_df(wtgs=["T07"], start=start, n_minutes=n_minutes)
+    fl_df[("T07", WD_COL)] = 275.0
+    monkeypatch.setattr(minute_data, "load_period_fl_df", lambda *_, **__: fl_df)
+    scada_index = pd.date_range(start, periods=n_minutes // 10, freq="10min", name="TimeStamp_StartFormat")
+    scada_df = pd.DataFrame(
+        {("T08", "wtc_ActPower_mean"): np.arange(len(scada_index)) * 100.0 + 500.0}, index=scada_index
+    )
+    monkeypatch.setattr(truth_module, "load_hot_10min_data", lambda **_: scada_df)
+    return fl_df
+
+
+def test_training_truth_10min_joins_upstream_minutes_to_downstream_scada(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """T08 has no 1 Hz power, so its 10-minute SCADA power sits beside 10-minute means of T07's minutes."""
+    start = pd.Timestamp("2026-02-20 01:00", tz="UTC")
+    fl_df = _patch_ten_minute_loaders(monkeypatch, start=start, n_minutes=30)
+    second_block = (fl_df.index >= start + pd.Timedelta(minutes=10)) & (fl_df.index < start + pd.Timedelta(minutes=13))
+    fl_df.loc[second_block, ("T07", POWER_COL)] = 100.0  # three minutes below the upstream power threshold
+    gap = (fl_df.index >= start + pd.Timedelta(minutes=25)) & (fl_df.index < start + pd.Timedelta(minutes=26))
+    fl_df.loc[gap, ("T07", POWER_COL)] = np.nan  # one minute without power
+
+    truth = training_truth_10min(
+        PAIRS_BY_NAME["T07->T08"],
+        start=start,
+        end_excl=start + pd.Timedelta(minutes=30),
+        fastlog_dirs=[tmp_path],
+        data_dir=tmp_path,
+    )
+
+    assert truth.index.equals(pd.date_range(start, periods=3, freq="10min"))
+    assert truth.index.name == TIMESTAMP_COL
+    assert (truth[PAIR_COL] == "T07->T08").all()
+    assert truth[DOWNSTREAM_POWER_COL].tolist() == [500.0, 600.0, 700.0]
+    assert truth[UPSTREAM_SCORED_MINUTES_COL].tolist() == [10, 7, 9]
+    assert truth[UPSTREAM_WD_COL].iloc[0] == pytest.approx(275.0)
+    assert truth[UPSTREAM_WS_COL].iloc[0] == pytest.approx(8.0)
+    assert truth[UPSTREAM_POWER_COL].iloc[:2].tolist() == pytest.approx([800.0, 590.0])
+    assert np.isnan(truth[UPSTREAM_POWER_COL].iloc[2])
+
+
+def test_training_truth_10min_refuses_a_period_after_the_public_datapack() -> None:
+    """The 10-minute route has the same limit as the minute one."""
+    with pytest.raises(ValueError, match="only built for the public datapack"):
+        training_truth_10min(
+            PAIRS_BY_NAME["T07->T08"],
+            start=pd.Timestamp("2026-10-10 20:00", tz="UTC"),
+            end_excl=pd.Timestamp("2026-10-11 00:00", tz="UTC"),
+            fastlog_dirs=[],
+        )
+
+
+def test_training_truth_10min_needs_ten_minute_boundaries() -> None:
+    """A period that cuts a 10-minute SCADA record would pair it with part of its minutes."""
+    with pytest.raises(ValueError, match="10-minute boundaries"):
+        training_truth_10min(
+            PAIRS_BY_NAME["T07->T08"],
+            start=pd.Timestamp("2026-02-20 01:05", tz="UTC"),
+            end_excl=pd.Timestamp("2026-02-20 02:00", tz="UTC"),
+            fastlog_dirs=[],
+        )
+
+
+def test_training_truth_does_not_hide_a_bad_zxtm_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only missing ZXTM data leaves the LOS empty; a file that fails the loader's checks must still raise."""
+    _patch_loaders(monkeypatch, wtgs=["T03", "T07"])
+
+    def bad_file(**_: object) -> pd.DataFrame:
+        msg = "something is wrong"
+        raise ValueError(msg)
+
+    monkeypatch.setattr(truth_module, "load_zxtm_minute_df", bad_file)
+
+    with pytest.raises(ValueError, match="something is wrong"):
+        training_truth(
+            PAIRS_BY_NAME["T03->T07"], start=START, end_excl=END_EXCL, fastlog_dirs=[tmp_path], lidar_dir=tmp_path
         )

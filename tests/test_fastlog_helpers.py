@@ -1672,3 +1672,47 @@ class TestSubsamplingGrid:
                 **(CHUNK_KW | extra),
             )
         assert len(list(tmp_path.glob("*.parquet"))) == 2
+
+
+class TestLoadHotFlDataTags:
+    """``tags`` replaces the default tag set; ``extra_tags`` adds to whichever is in use."""
+
+    @pytest.mark.parametrize(
+        ("tags", "extra_tags", "expected"),
+        [
+            (None, None, None),
+            (None, ["x"], [*flh.SIEMENS_TAGS, "x"]),
+            (["ActPower_Value", "AcWindSp_AcWindSp"], None, ["ActPower_Value", "AcWindSp_AcWindSp"]),
+            (["ActPower_Value"], ["x"], ["ActPower_Value", "x"]),
+        ],
+    )
+    def test_tags_passed_to_the_resampler(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        tags: list[str] | None,
+        extra_tags: list[str] | None,
+        expected: list[str] | None,
+    ) -> None:
+        (tmp_path / "FL").mkdir()
+        seen = []
+
+        def fake_get_fl_resampled(*, tags: list[str] | None, **_: object) -> pd.DataFrame:
+            seen.append(tags)
+            return pd.DataFrame(
+                {("2304512", "ActPower_Value"): [1.0]},
+                index=pd.DatetimeIndex([pd.Timestamp("2026-02-20", tz="UTC")]),
+            )
+
+        monkeypatch.setattr(flh, "get_fl_resampled", fake_get_fl_resampled)
+
+        flh.load_hot_fl_data(
+            data_dir=tmp_path,
+            wtg_numbers=[3],
+            start_dt=pd.Timestamp("2026-02-20", tz="UTC"),
+            end_dt_excl=pd.Timestamp("2026-02-21", tz="UTC"),
+            tags=tags,
+            extra_tags=extra_tags,
+        )
+
+        assert seen == [expected]

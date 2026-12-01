@@ -15,7 +15,7 @@ which uses it with [wind-up](https://github.com/resgroup/wind-up) to assess upgr
 pip install hot-open
 ```
 
-Python 3.10 or newer is required. The import name is `hot_open`.
+Python 3.10 to 3.13 is required. The import name is `hot_open`.
 
 ## Example
 

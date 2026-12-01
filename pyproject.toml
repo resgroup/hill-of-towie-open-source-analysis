@@ -1,6 +1,6 @@
 [project]
 name = "hot_open"
-version = "0.3.0"
+version = "0.3.1"
 description = "Project for open analysis of the Hill of Towie SCADA open source dataset"
 authors = [
     { name = "Alex Clerc", email = "alex.clerc@res-group.com" }
@@ -8,7 +8,7 @@ authors = [
 readme = "PYPI_README.md"
 license = "BSD-3-Clause"
 license-files = ["LICENSE.txt"]
-requires-python = ">=3.10"
+requires-python = ">=3.10,<3.14"
 classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",

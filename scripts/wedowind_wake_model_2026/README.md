@@ -144,7 +144,7 @@ The ZXTM is a continuous-wave LiDAR on T07's nacelle. It scans a cone of 15° ha
 and turns with the nacelle, so where it looks depends on T07's yaw direction, which you do not have on scoring
 days. T07's yaw direction will not be released for the scoring days, so you have to assume where the ZXTM points;
 the example assumes T07 faces T03's wind direction. Geometry, as confirmed by ZX Lidars and coded in
-`zxtm_probes.py`:
+`hot_open.wedowind.zxtm`:
 
 - The cone axis is horizontal (the instrument corrects for tilt and roll) and starts at the optical head, 3.2 m
   above hub height and 0.8 m behind the rotor plane.
@@ -157,7 +157,7 @@ the example assumes T07 faces T03's wind direction. Geometry, as confirmed by ZX
 - An LOS speed is the wind speed component along the beam, about 15° off the axis, and is reported as a
   magnitude: never negative.
 - The minute mean is the mean of the high-resolution (`Wind_` file) values in the minute, bad values removed
-  (`zxtm_probes.zxtm_minute_means`).
+  (`hot_open.wedowind.zxtm.zxtm_minute_means`).
 
 ## What to submit
 

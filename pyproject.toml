@@ -32,6 +32,7 @@ dependencies = [
     "numpy>=1.26",
     "scipy>=1.11",
     "pyarrow>=15.0",
+    "geographiclib>=2.1",
 ]
 
 [dependency-groups]
@@ -53,7 +54,6 @@ dev = [
 ]
 wedowind = [
     "floris>=4.7",
-    "geographiclib>=2.1",
 ]
 
 [project.urls]

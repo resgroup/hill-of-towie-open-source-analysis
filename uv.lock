@@ -703,6 +703,7 @@ name = "hot-open"
 version = "0.2.3"
 source = { editable = "." }
 dependencies = [
+    { name = "geographiclib" },
     { name = "numpy" },
     { name = "openmeteo-requests" },
     { name = "pandas" },
@@ -738,11 +739,11 @@ dev = [
 ]
 wedowind = [
     { name = "floris" },
-    { name = "geographiclib" },
 ]
 
 [package.metadata]
 requires-dist = [
+    { name = "geographiclib", specifier = ">=2.1" },
     { name = "numpy", specifier = ">=1.26" },
     { name = "openmeteo-requests", specifier = ">=1.4.0" },
     { name = "pandas", specifier = ">=2.3.3" },
@@ -773,10 +774,7 @@ dev = [
     { name = "types-requests", specifier = ">=2.32.0.20250328" },
     { name = "types-tqdm", specifier = ">=4.68.0.20260608" },
 ]
-wedowind = [
-    { name = "floris", specifier = ">=4.7" },
-    { name = "geographiclib", specifier = ">=2.1" },
-]
+wedowind = [{ name = "floris", specifier = ">=4.7" }]
 
 [[package]]
 name = "humanfriendly"

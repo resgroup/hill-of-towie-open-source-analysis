@@ -12,6 +12,7 @@ its power reduction flag ``PowerRed_PowerRed`` set, or ``ActLimit_Power`` below 
 ``HEADROOM_NORMAL_WTGS``, less than ``MIN_ACT_LIMIT_HEADROOM_KW`` above its power.
 """
 
+import logging
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -20,6 +21,7 @@ import pandas as pd
 
 from hot_open.circular_math import circ_mean_resample_degrees
 from hot_open.fastlog_helpers import load_hot_fl_data
+from hot_open.settings import get_filestore_dir
 from hot_open.wake_model_challenge.scoring import (
     MIN_UPSTREAM_POWER_KW,
     PAIR_COL,
@@ -29,6 +31,8 @@ from hot_open.wake_model_challenge.scoring import (
     WS_RANGE_MS,
     TurbinePair,
 )
+
+logger = logging.getLogger(__name__)
 
 POWER_COL = "ActPower_Value"
 WS_COL = "AcWindSp_AcWindSp"
@@ -60,17 +64,23 @@ def check_data_present(
     fl_df: pd.DataFrame, *, wtgs: Sequence[str], start_dt: pd.Timestamp, end_dt_excl: pd.Timestamp
 ) -> None:
     """Raise ``ValueError`` if any of ``wtgs`` has no fastlog power on a day from ``start_dt`` to ``end_dt_excl``."""
-    present = set(fl_df.columns.get_level_values(0))
+    for wtg, day in days_without_power(fl_df, wtgs=wtgs, start_dt=start_dt, end_dt_excl=end_dt_excl):
+        msg = f"no fastlog power data for {wtg} on {day.date()}"
+        raise ValueError(msg)
+
+
+def days_without_power(
+    fl_df: pd.DataFrame, *, wtgs: Sequence[str], start_dt: pd.Timestamp, end_dt_excl: pd.Timestamp
+) -> list[tuple[str, pd.Timestamp]]:
+    """Return each turbine of ``wtgs`` and day from ``start_dt`` to ``end_dt_excl`` with no fastlog power."""
+    missing = []
     for wtg in wtgs:
+        has_power = (wtg, POWER_COL) in fl_df.columns
         for day in pd.date_range(start_dt.floor("D"), end_dt_excl, freq="D", inclusive="left"):
-            day_power = (
-                fl_df.loc[(fl_df.index >= day) & (fl_df.index < day + pd.Timedelta(days=1)), (wtg, POWER_COL)]
-                if wtg in present
-                else pd.Series(dtype=float)
-            )
-            if day_power.notna().sum() == 0:
-                msg = f"no fastlog power data for {wtg} on {day.date()}"
-                raise ValueError(msg)
+            in_day = (fl_df.index >= day) & (fl_df.index < day + pd.Timedelta(days=1))
+            if not has_power or fl_df.loc[in_day, (wtg, POWER_COL)].notna().sum() == 0:
+                missing.append((wtg, day))
+    return missing
 
 
 def fill_short_direction_gaps(wd: pd.Series, *, max_gap: pd.Timedelta = MAX_WD_GAP) -> pd.Series:
@@ -191,38 +201,63 @@ def fastlog_dir_for(wtg: str, *, day: pd.Timestamp, fastlog_dirs: Sequence[Path]
     raise FileNotFoundError(msg)
 
 
-def load_period_fl_df(
+def _with_minute_tags(fl_df: pd.DataFrame, *, wtgs: Sequence[str]) -> pd.DataFrame:
+    for wtg in wtgs:
+        for tag in MINUTE_TAGS:
+            if (wtg, tag) not in fl_df.columns:
+                fl_df[(wtg, tag)] = np.nan
+    return fl_df
+
+
+def load_period_fl_df(  # noqa: PLR0913
     wtgs: Sequence[str],
     *,
     start: pd.Timestamp,
     end_excl: pd.Timestamp,
-    fastlog_dirs: Sequence[Path],
+    fastlog_dirs: Sequence[Path] | None = None,
     extra_tags: Sequence[str] = (),
+    allow_missing_days: bool = False,
 ) -> pd.DataFrame:
     """Return the 1 Hz fastlog of ``wtgs`` for one period, with the status tags and power forward-filled.
 
     It starts at the midnight before ``start``, where the loader has a value for the status tags that are logged
     on change, and runs ``TI_WINDOW`` past ``end_excl`` so the smoothing at the period edges sees data either side.
     ``ActLimit_Power`` and ``PowerRed_PowerRed`` are forward-filled without limit and power up to
-    ``POWER_FFILL_LIMIT_S``. Each turbine is read from the first of ``fastlog_dirs`` that has its folder for the
-    start day. Only the ``MINUTE_TAGS``, which are what ``make_minute_df`` needs, are loaded; ``extra_tags`` adds
-    more. A long period is held in memory at 1 Hz, so use ``minute_df_for_period`` for more than a few days.
+    ``POWER_FFILL_LIMIT_S``. ``fastlog_dirs`` defaults to the configured filestore, and each turbine is read from
+    the first of them that has its folder for the start day. Only the ``MINUTE_TAGS``, which are what
+    ``make_minute_df`` needs, are loaded; ``extra_tags`` adds more. A turbine with no power on one of the days
+    raises ``ValueError`` unless ``allow_missing_days``, which leaves that turbine's values NaN there. A long
+    period is held in memory at 1 Hz, so use ``minute_df_for_period`` for more than a few days.
     """
+    if fastlog_dirs is None:
+        fastlog_dirs = [get_filestore_dir()]
     load_start, load_end_excl = (start - TI_WINDOW).floor("D"), end_excl + TI_WINDOW
-    fl_df = pd.concat(
-        [
+    tags = [*MINUTE_TAGS, *extra_tags]
+    wtg_dfs = []
+    for wtg in wtgs:
+        try:
+            data_dir = fastlog_dir_for(wtg, day=start, fastlog_dirs=fastlog_dirs)
+        except FileNotFoundError:
+            if not allow_missing_days:
+                raise
+            data_dir = fastlog_dirs[0]
+        wtg_dfs.append(
             load_hot_fl_data(
-                data_dir=fastlog_dir_for(wtg, day=start, fastlog_dirs=fastlog_dirs),
+                data_dir=data_dir,
                 wtg_numbers=[int(wtg[1:])],
                 start_dt=load_start,
                 end_dt_excl=load_end_excl,
-                tags=[*MINUTE_TAGS, *extra_tags],
+                tags=tags,
             )
-            for wtg in wtgs
-        ],
-        axis=1,
-    )
-    check_data_present(fl_df, wtgs=wtgs, start_dt=start, end_dt_excl=end_excl)
+        )
+    fl_df = pd.concat(wtg_dfs, axis=1)
+    if allow_missing_days:
+        for wtg, day in days_without_power(fl_df, wtgs=wtgs, start_dt=start, end_dt_excl=end_excl):
+            logger.warning("no fastlog power data for %s on %s; its values are left empty", wtg, day.date())
+        index = pd.date_range(load_start, load_end_excl, freq="1s", inclusive="left", name=fl_df.index.name)
+        fl_df = _with_minute_tags(fl_df.reindex(index=index), wtgs=wtgs)
+    else:
+        check_data_present(fl_df, wtgs=wtgs, start_dt=start, end_dt_excl=end_excl)
     for wtg in wtgs:
         for col in (ACT_LIMIT_COL, POWER_RED_COL):
             fl_df[(wtg, col)] = fl_df[(wtg, col)].ffill()
@@ -249,19 +284,26 @@ def minute_df_for_period(  # noqa: PLR0913
     free_stream_wtg: str,
     start: pd.Timestamp,
     end_excl: pd.Timestamp,
-    fastlog_dirs: Sequence[Path],
+    fastlog_dirs: Sequence[Path] | None = None,
     extra_tags: Sequence[str] = (),
+    allow_missing_days: bool = False,
 ) -> pd.DataFrame:
     """Return ``make_minute_df`` for ``wtgs``, one row per minute from ``start`` to ``end_excl``.
 
     The fastlog is loaded with ``load_period_fl_df`` in blocks of ``MAX_LOAD_DAYS`` days, so a period of months
-    fits in memory and gives the same rows as a short one. The toggle columns need the toggle tag in
-    ``extra_tags``.
+    fits in memory and gives the same rows as a short one. ``fastlog_dirs`` defaults to the configured filestore.
+    The toggle columns need the toggle tag in ``extra_tags``. A turbine with no power on one of the days raises
+    ``ValueError`` unless ``allow_missing_days``, which leaves that turbine's values NaN there.
     """
     parts = []
     for block_start, block_end_excl in day_blocks(start, end_excl):
         fl_df = load_period_fl_df(
-            wtgs, start=block_start, end_excl=block_end_excl, fastlog_dirs=fastlog_dirs, extra_tags=extra_tags
+            wtgs,
+            start=block_start,
+            end_excl=block_end_excl,
+            fastlog_dirs=fastlog_dirs,
+            extra_tags=extra_tags,
+            allow_missing_days=allow_missing_days,
         )
         block = make_minute_df(fl_df, free_stream_wtg=free_stream_wtg, wtgs=wtgs)
         parts.append(block.loc[(block.index >= block_start) & (block.index < block_end_excl)])
@@ -270,18 +312,29 @@ def minute_df_for_period(  # noqa: PLR0913
 
 
 def upstream_minute_df(
-    pair: TurbinePair, *, start: pd.Timestamp, end_excl: pd.Timestamp, fastlog_dirs: Sequence[Path]
+    pair: TurbinePair,
+    *,
+    start: pd.Timestamp,
+    end_excl: pd.Timestamp,
+    fastlog_dirs: Sequence[Path] | None = None,
+    allow_missing_days: bool = False,
 ) -> pd.DataFrame:
     """Return one row per minute from ``start`` to ``end_excl`` built from ``pair``'s upstream turbine alone.
 
     The columns are those of ``make_minute_df`` with the upstream turbine as the free stream, plus the pair name and
     ``UPSTREAM_SCORED_COL``: whether the minute passes the upstream turbine's part of the scored-minute filter
     (direction in the pair's window, wind speed in ``WS_RANGE_MS``, normal operation and power above
-    ``MIN_UPSTREAM_POWER_KW``). Gaps are left as NaN.
+    ``MIN_UPSTREAM_POWER_KW``). Gaps are left as NaN. ``fastlog_dirs`` and ``allow_missing_days`` are as for
+    ``minute_df_for_period``.
     """
     wtg = pair.upstream
     minute_df = minute_df_for_period(
-        [wtg], free_stream_wtg=wtg, start=start, end_excl=end_excl, fastlog_dirs=fastlog_dirs
+        [wtg],
+        free_stream_wtg=wtg,
+        start=start,
+        end_excl=end_excl,
+        fastlog_dirs=fastlog_dirs,
+        allow_missing_days=allow_missing_days,
     )
     minute_df[UPSTREAM_SCORED_COL] = (
         minute_df["wd"].between(*pair.wd_range_deg, inclusive="left")

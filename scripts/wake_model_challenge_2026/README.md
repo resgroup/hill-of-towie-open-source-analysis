@@ -111,17 +111,18 @@ you need the status tags: they always have a value there. The loader caches by t
 use a separate cache directory (`HOT_OPEN_CACHE_DIR`) if you ever keep two different copies of the same
 turbine-day. The first load of a turbine-day with every tag takes about a minute; after that it comes from the
 cache. Pass `tags=[...]` to load only the tags you need, which is several times quicker.
-The loader also logs a `could not find <tag>` line for every tag a day folder does not hold. That is expected for
-the day-after folders of the scoring inputs, which hold the three status tags only.
+The cache is also keyed by the list of tags, so loading a turbine-day again with a different list of tags
+(adding the toggle tag, say) reads it from the raw files again.
 
 For months of training data, use `minute_data.minute_df_for_period` (or `truth.training_truth`, which calls it).
 It loads only the six tags the minute table needs, in blocks of a week so that months fit in memory, and gives
 exactly the minute values you will compute for the scoring days. The first run takes around ten seconds per
-turbine-day; a second run comes from the cache:
+turbine-day; a second run comes from the cache. Some turbine-days in the datapack have no turbine tags (T11 on
+2026-03-01, for one): a day like that raises an error unless you pass `allow_missing_days=True`, which leaves
+the turbine's values empty there. `training_truth` and `training_truth_10min` always do that.
 
 ```python
 import pandas as pd
-from hot_open.settings import get_filestore_dir
 from hot_open.wake_model_challenge.minute_data import TOGGLE_COL, minute_df_for_period
 
 minutes = minute_df_for_period(
@@ -129,8 +130,8 @@ minutes = minute_df_for_period(
     free_stream_wtg="T03",
     start=pd.Timestamp("2026-01-01", tz="UTC"),
     end_excl=pd.Timestamp("2026-05-01", tz="UTC"),
-    fastlog_dirs=[get_filestore_dir()],
     extra_tags=[TOGGLE_COL],  # adds the toggle-on and toggle-off columns
+    allow_missing_days=True,
 )
 ```
 
@@ -194,7 +195,8 @@ the example assumes T07 faces T03's wind direction. Geometry, as confirmed by ZX
 ## Working from the installed package
 
 Everything a model needs that does not depend on the wake model is in the `hot-open` package
-(`pip install hot-open`), under `hot_open.wake_model_challenge`, so you do not need a clone of this repository:
+(`pip install hot-open`, Python 3.10 to 3.13), under `hot_open.wake_model_challenge`, so you do not need a clone of
+this repository:
 
 | Module | What it gives you |
 |---|---|
@@ -321,8 +323,8 @@ predictions = pd.DataFrame(index=truth.index, columns=list(VALUE_COLS), dtype=fl
 score_training(predictions, truth)
 ```
 
-- It needs 1 Hz data from both turbines of the pair, so it works for T03 → T07 and T11 → T14. T08 has no 1 Hz
-  power in the datapack. For T07 → T08, `training_truth_10min` gives T08's 10-minute SCADA power beside
+- It needs 1 Hz data from both turbines of the pair, so it works for T03 → T07, T11 → T14 and T07 → T04. T08
+  has no 1 Hz power in the datapack. For T07 → T08, `training_truth_10min` gives T08's 10-minute SCADA power beside
   10-minute means of T07's wind direction, wind speed and power, and how many of the ten minutes pass T07's part
   of the scored-minute filter. Whether T08 operated normally is not known at that resolution, and there is no
   10-minute score: the challenge is scored per minute. T07 does not steer in the datapack period.

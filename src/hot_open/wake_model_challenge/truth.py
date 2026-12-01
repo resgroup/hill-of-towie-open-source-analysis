@@ -55,11 +55,16 @@ def _truth_for_period(  # noqa: PLR0913
     end_excl: pd.Timestamp,
     fastlog_dirs: Sequence[Path],
     lidar_dir: Path | None,
-    allow_missing_lidar: bool = False,
+    allow_missing_data: bool = False,
 ) -> pd.DataFrame:
     wtgs = [pair.upstream, pair.downstream]
     minute_df = minute_df_for_period(
-        wtgs, free_stream_wtg=pair.upstream, start=start, end_excl=end_excl, fastlog_dirs=fastlog_dirs
+        wtgs,
+        free_stream_wtg=pair.upstream,
+        start=start,
+        end_excl=end_excl,
+        fastlog_dirs=fastlog_dirs,
+        allow_missing_days=allow_missing_data,
     )
     truth = pd.DataFrame(
         {
@@ -79,7 +84,7 @@ def _truth_for_period(  # noqa: PLR0913
             try:
                 los = load_zxtm_minute_df(start_dt=block_start, end_dt_excl=block_end_excl, lidar_dir=lidar_dir)
             except NoZxtmDataError:
-                if not allow_missing_lidar:
+                if not allow_missing_data:
                     raise
                 logger.warning("no ZXTM data from %s to %s; its LOS values are left empty", block_start, block_end_excl)
                 continue
@@ -118,7 +123,8 @@ def training_truth(
     it ends after ``PUBLIC_DATA_END_EXCL``. ``fastlog_dirs`` defaults to the configured filestore and ``lidar_dir``
     to ``lidar_data`` in the configured data directory. Both turbines of the pair need 1 Hz fastlog for the period;
     for a downstream turbine without it, see ``training_truth_10min``. The period can be months long: it is loaded
-    in blocks of days, and days without ZXTM data leave the LOS columns empty.
+    in blocks of days. A day on which a turbine has no fastlog power leaves that turbine's values empty, and days
+    without ZXTM data leave the LOS columns empty.
     """
     start, end_excl = _check_public_period(start, end_excl)
     return _truth_for_period(
@@ -127,7 +133,7 @@ def training_truth(
         end_excl=end_excl,
         fastlog_dirs=fastlog_dirs if fastlog_dirs is not None else [get_filestore_dir()],
         lidar_dir=lidar_dir,
-        allow_missing_lidar=True,
+        allow_missing_data=True,
     )
 
 
@@ -159,6 +165,7 @@ def training_truth_10min(
         start=start,
         end_excl=end_excl,
         fastlog_dirs=fastlog_dirs if fastlog_dirs is not None else [get_filestore_dir()],
+        allow_missing_days=True,
     )
     means = minute_df[["ws_raw", f"{pair.upstream}_power"]].resample(ten_min).mean()
     wd = circ_mean_resample_degrees(minute_df[["wd"]], resample_timedelta=ten_min)["wd"]

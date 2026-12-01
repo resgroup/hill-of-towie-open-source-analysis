@@ -534,7 +534,7 @@ def _load_siemens_fastlog_files(  # noqa: C901, PLR0912
         msg = f"{filestore_dir} is not a valid path"
         raise FileNotFoundError(msg)
     fl_data_dir = filestore_dir / "FL" / park_id / wtgid / day_str
-    logger.info("Reading fastlog files for %s %s from: %s", wtgid, day_str, fl_data_dir)
+    logger.debug("Reading fastlog files for %s %s from: %s", wtgid, day_str, fl_data_dir)
     tags_df = pd.DataFrame()
     for tag in tags_to_load:
         prefix = "" if tag.startswith(("computed_", "alarms_")) else "Wtc_TDI_"
@@ -578,8 +578,7 @@ def _load_siemens_fastlog_files(  # noqa: C901, PLR0912
                 raise RuntimeError(msg)
             tags_df = tags_df.join(tag_df, how="outer", sort=True)
         else:
-            msg = f"could not find {tag} in {fl_data_dir}"
-            logger.warning(msg)
+            logger.debug("could not find %s in %s", tag, fl_data_dir)
             continue
     return tags_df
 

@@ -190,11 +190,11 @@ the example assumes T07 faces T03's wind direction. Geometry, as confirmed by ZX
 - An LOS speed is the wind speed component along the beam, about 15° off the axis, and is reported as a
   magnitude: never negative.
 - The ZXTM measures one range at a time, about 5 s at each of its six ranges in turn, so the 126 m range is
-  measured for only about 10 s of each minute, in two stays. Each high-resolution (`Wind_` file) row is a rolling
+  measured for only about 10 s of each minute, in about two stays. Each high-resolution (`Wind_` file) row is a rolling
   mean of about 3 s of scans, so the rows of one stay are near copies of each other, and the first row of a stay
   is usually a bad value.
 - The minute mean averages stays, not rows: each stay's value is the mean of its valid rows, it belongs to the
-  minute holding its midpoint, and a minute needs two valid stays
+  minute holding its midpoint, and a minute with fewer than two valid stays is left empty
   (`hot_open.wake_model_challenge.zxtm.zxtm_minute_means`). Two short looks at a turbulent wake make a noisy
   minute mean, which is why the L−R term is scored on 10-minute blocks (see [How it is scored](#how-it-is-scored)).
 
@@ -281,8 +281,10 @@ You predict every minute, but only some are scored. A minute is scored for power
 - the upstream turbine's nacelle wind speed (minute mean) is in [6, 12) m/s;
 - the upstream turbine's mean power is above 150 kW;
 - both turbines operate normally for the whole minute: power above zero every second and not power limited.
-  Power limited means `PowerRed_PowerRed` set, or `ActLimit_Power` below 2,300 kW. For T11, whose `ActLimit_Power`
-  tracks its power on the scoring days, it instead means `ActLimit_Power` less than 50 kW above its power.
+  Power limited means `PowerRed_PowerRed` set, or `ActLimit_Power` below 2,300 kW. T11 regulates its power
+  differently from the other turbines and its `ActLimit_Power` can follow its power, so for T11 it instead means
+  `ActLimit_Power` less than 50 kW above its power. A missing `PowerRed_PowerRed` or `ActLimit_Power` value counts
+  as not limited.
 
 A T03 → T07 minute is scored for the LiDAR as well (LiDAR-scored) when both measured LOS values exist. You can
 work out the upstream turbine's part of this from your inputs. The downstream turbine's part and the LiDAR's
@@ -347,12 +349,8 @@ score_training(predictions, truth)
 
 ## Things to know about the data
 
-- **T11's direction on 2026-10-15.** T11's north calibration was changed between the summer periods and
-  2026-10-15. Compared with its neighbours, T11's consensus wind direction reads about 2–3° further clockwise on
-  2026-10-15 than in the summer periods. The scored-minute window uses T11's own direction throughout, but a model
-  that turns T11's direction into a wake position may be off by that much on that day.
-- **T11 is often power limited** on its scoring days, which is why it has its own rule above. Its limited minutes
-  are not scored, but you still have to predict them.
+- **T11's power regulation** differs from the other turbines', which is why it has its own power-limit rule above.
+  Minutes that rule marks as limited are not scored, but you still have to predict them.
 - **Northing in general.** Tags ending `_true_degrees` have the controller's northing correction applied; turbine
   frame tags (`YawPos_Value`, `AcWindDr_Value`, the yaw target) do not. A correction can be a few degrees out and
   can change over time, and a few degrees matter at 5 D spacing.

@@ -3,7 +3,8 @@
 For every scoring period it uses only the upstream turbine's fastlog, as a participant has:
 
 - free stream per minute: ``k`` times the upstream turbine's nacelle wind speed, its DY consensus wind direction
-  and a centred 10-minute TI from its 1 Hz wind speed (``hot_floris.make_minute_df``);
+  and a centred 10-minute TI from its 1 Hz wind speed
+  (``hot_open.wake_model_challenge.minute_data.upstream_minute_df``);
 - the upstream turbine gets its measured yaw misalignment and every other turbine zero yaw;
 - ``k`` is fitted per upstream turbine for zero mean bias on its own power, over the minutes of its periods that
   pass the published scoring filter on the upstream turbine;
@@ -82,7 +83,6 @@ def period_minute_df(
             n_filled,
             n_no_yaw,
         )
-    # the direction does not cross north in any scoring period, so a plain fill is safe
     minute_df[FREE_STREAM_COLS] = minute_df[FREE_STREAM_COLS].ffill().bfill()
     minute_df[f"{wtg}_yaw_misalignment"] = minute_df[f"{wtg}_yaw_misalignment"].fillna(0.0)
     if minute_df[FREE_STREAM_COLS].isna().any(axis=None):

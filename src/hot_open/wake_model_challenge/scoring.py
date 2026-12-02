@@ -241,13 +241,22 @@ def read_submission(path: Path) -> pd.DataFrame:
     return validate_submission(pd.read_csv(path, dtype={TIMESTAMP_COL: str, PAIR_COL: str}))
 
 
+def _utc_index(df: pd.DataFrame) -> pd.DataFrame:
+    """Return a copy of ``df`` with its index as a UTC ``DatetimeIndex``; a naive index is taken to be UTC."""
+    index = pd.DatetimeIndex(df.index)
+    out = df.copy()
+    out.index = index.tz_localize("UTC") if index.tz is None else index.tz_convert("UTC")
+    return out
+
+
 def write_submission(submission: pd.DataFrame, path: Path) -> None:
     """Validate ``submission`` and write it to ``path`` as a submission CSV.
 
-    ``submission`` is indexed by UTC minute start with the pair and value columns, like ``submission_template()``
-    with its value columns filled in. ``ValueError`` is raised, and nothing written, if it is not valid.
+    ``submission`` is indexed by minute start (UTC; a naive index is taken to be UTC) with the pair and value
+    columns, like ``submission_template()`` with its value columns filled in. ``ValueError`` is raised, and nothing
+    written, if it is not valid.
     """
-    out = submission.copy()
+    out = _utc_index(submission)
     out.index = pd.DatetimeIndex(out.index).strftime(TIMESTAMP_FORMAT).rename(TIMESTAMP_COL)
     validate_submission(out.reset_index())
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -293,8 +302,8 @@ def score_submission(submission: pd.DataFrame, truth: pd.DataFrame) -> dict[str,
     minute start, and must cover every submission timestamp with the same pair. The power terms are keyed by
     upstream turbine, e.g. ``power_rmse_T03`` and ``power_minutes_T03``; the L-R term also has ``lidar_blocks``.
     """
-    truth = truth.copy()
-    truth.index = pd.DatetimeIndex(truth.index).tz_convert("UTC")
+    submission = _utc_index(submission)
+    truth = _utc_index(truth)
     not_in_truth = submission.index.difference(truth.index)
     if len(not_in_truth):
         msg = f"truth is missing {len(not_in_truth)} submission timestamps, e.g. {not_in_truth[0]}"
@@ -320,17 +329,24 @@ def score_submission(submission: pd.DataFrame, truth: pd.DataFrame) -> dict[str,
 def score_training(predictions: pd.DataFrame, truth: pd.DataFrame) -> dict[str, float | int]:
     """Return the RMSE terms and scored minute counts of ``predictions`` against any truth frame.
 
-    ``truth`` has the ``TRUTH_COLS`` indexed by UTC minute start, e.g. from ``truth.training_truth``, and may hold
-    several pairs and periods. ``predictions`` has the ``VALUE_COLS`` on the same index; the LOS columns are only
-    read in LiDAR pairs' minutes. The terms are computed exactly as in ``score_submission``, for the upstream
-    turbines that have scored minutes and the LiDAR term if a block is scored. There is no overall score, because
-    not every term need be present. ``ValueError`` is raised if a scored minute has a missing or non-finite
-    prediction or a negative LOS speed, or if no minute is scored.
+    ``truth`` has the ``TRUTH_COLS`` indexed by minute start, e.g. from ``truth.training_truth``, and may hold
+    several pairs and periods. ``predictions`` has the ``VALUE_COLS`` on the same minutes; the LOS columns are only
+    read in LiDAR pairs' minutes. Both indexes are compared in UTC, and a naive index is taken to be UTC. The terms
+    are computed exactly as in ``score_submission``, for the upstream turbines that have scored minutes and the
+    LiDAR term if a block is scored. There is no overall score, because not every term need be present.
+    ``ValueError`` is raised if a timestamp is duplicated, a scored minute has a missing or non-finite prediction
+    or a negative LOS speed, or no minute is scored.
     """
     missing_cols = [col for col in VALUE_COLS if col not in predictions.columns]
     if missing_cols:
         msg = f"predictions are missing columns {missing_cols}"
         raise ValueError(msg)
+    predictions = _utc_index(predictions)
+    truth = _utc_index(truth)
+    for name, frame in (("predictions", predictions), ("truth", truth)):
+        if frame.index.has_duplicates:
+            msg = f"{name} have duplicated timestamps, e.g. {frame.index[frame.index.duplicated()][0]}"
+            raise ValueError(msg)
     not_predicted = truth.index.difference(predictions.index)
     if len(not_predicted):
         msg = f"predictions are missing {len(not_predicted)} truth timestamps, e.g. {not_predicted[0]}"
@@ -379,10 +395,12 @@ def _score_terms(predictions: pd.DataFrame, truth: pd.DataFrame) -> dict[str, fl
 def lidar_block_means(predictions: pd.DataFrame, truth: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Return the predicted and measured LOS means over the LiDAR-scored minutes of each scored block.
 
-    Blocks are ``LIDAR_BLOCK`` long from the clock hour; a block is scored when it has at least
+    Blocks are ``LIDAR_BLOCK`` long from the UTC clock hour; a block is scored when it has at least
     ``MIN_LIDAR_MINUTES_PER_BLOCK`` minutes marked ``lidar`` by ``scored_minutes``. Both frames are indexed by
-    block start; the measured one also has ``LIDAR_MINUTES_COL``, the minutes averaged.
+    UTC block start; the measured one also has ``LIDAR_MINUTES_COL``, the minutes averaged.
     """
+    predictions = _utc_index(predictions)
+    truth = _utc_index(truth)
     lidar = scored_minutes(truth)["lidar"]
     t = truth.loc[lidar, list(LOS_COLS)]
     p = predictions.loc[t.index, list(LOS_COLS)]

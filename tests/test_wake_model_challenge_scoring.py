@@ -603,6 +603,44 @@ def test_write_submission_writes_a_file_the_scorer_reads(tmp_path: Path) -> None
     assert read_submission(path)[DOWNSTREAM_POWER_COL].eq(500.0).all()
 
 
+@pytest.mark.parametrize("tz", [None, "Europe/London", "Asia/Kathmandu"])
+def test_score_training_compares_minutes_and_blocks_in_utc(tz: str | None) -> None:
+    """A naive (taken as UTC) or non-UTC index on either frame scores exactly as UTC, with UTC clock blocks."""
+    index = pd.date_range("2026-02-20 00:05", periods=10, freq="1min", tz="UTC", name=TIMESTAMP_COL)
+    truth = _lidar_block_truth().set_axis(index)
+    predictions = _training_predictions(truth)
+    predictions.loc[index[:5], [LEFT_LOS_COL, RIGHT_LOS_COL]] = [11.0, 9.0]
+    expected = score_training(predictions, truth)
+    shifted = index.tz_localize(None) if tz is None else index.tz_convert(tz)
+
+    assert score_training(predictions.set_axis(shifted), truth) == expected
+    assert score_training(predictions, truth.set_axis(shifted)) == expected
+    assert expected["lidar_blocks"] == 2
+
+
+def test_score_training_rejects_duplicated_timestamps() -> None:
+    """Duplicated minutes must give a clear error, not a pandas reindexing error."""
+    truth = _training_truth()
+    predictions = _training_predictions(truth)
+
+    with pytest.raises(ValueError, match="predictions have duplicated timestamps"):
+        score_training(pd.concat([predictions, predictions.iloc[:1]]), truth)
+
+
+@pytest.mark.parametrize("tz", [None, "Europe/London"])
+def test_write_submission_writes_utc_from_a_naive_or_non_utc_index(tmp_path: Path, tz: str | None) -> None:
+    """A naive index is taken as UTC and a non-UTC one is converted, so both write the template's timestamps."""
+    submission = submission_template()
+    submission[[DOWNSTREAM_POWER_COL, LEFT_LOS_COL, RIGHT_LOS_COL]] = [500.0, 6.0, 7.0]
+    index = pd.DatetimeIndex(submission.index)
+    submission.index = index.tz_localize(None) if tz is None else index.tz_convert(tz)
+    path = tmp_path / "submission.csv"
+
+    write_submission(submission, path)
+
+    assert read_submission(path).index.equals(submission_template().index)
+
+
 def test_write_submission_rejects_an_incomplete_submission(tmp_path: Path) -> None:
     """A submission without LOS speeds in the LiDAR pair's minutes must not be written."""
     submission = submission_template()

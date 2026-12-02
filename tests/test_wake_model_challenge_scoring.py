@@ -29,6 +29,7 @@ from hot_open.wake_model_challenge.scoring import (
     UPSTREAM_WTGS,
     VALUE_COLS,
     WS_RANGE_MS,
+    lidar_block_means,
     read_submission,
     score_submission,
     score_training,
@@ -453,6 +454,17 @@ def test_lr_block_needs_enough_lidar_scored_minutes(n_scored: int, blocks: int) 
 
     assert terms["power_minutes_T03"] == len(truth)
     assert terms.get("lidar_blocks", 0) == blocks
+
+
+def test_lidar_block_means_match_predictions_by_timestamp_not_row_order() -> None:
+    """Perfect predictions in reverse order still give each block the measured means."""
+    index = pd.date_range("2026-02-20 00:00", periods=20, freq="1min", tz="UTC", name=TIMESTAMP_COL)
+    truth = pd.concat([_training_truth()] * 2).set_axis(index)
+    truth.loc[index[10:], [LEFT_LOS_COL, RIGHT_LOS_COL]] = [8.0, 12.0]
+
+    predicted, measured = lidar_block_means(truth[list(VALUE_COLS)].iloc[::-1], truth)
+
+    pd.testing.assert_frame_equal(predicted, measured[list(LOS_COLS)])
 
 
 def test_lr_blocks_start_on_the_clock_ten_minutes() -> None:

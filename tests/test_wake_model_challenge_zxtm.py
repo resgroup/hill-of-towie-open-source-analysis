@@ -220,6 +220,35 @@ def test_left_minus_right_at_hub_height_per_range() -> None:
     assert left_minus_right(df)[48.0].iloc[0] == pytest.approx(2.0)
 
 
+def test_load_zxtm_minute_df_keeps_stays_whole_across_the_period_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stay from 00:56 to 01:00 belongs before a period starting at 01:00; its last row must not count after it.
+
+    The loader clips rows to the window asked for, so without a margin that last row would be a stay of its own
+    and give the first minute the two stays it needs.
+    """
+    zx_df = _stays(
+        (20, 126.0, [6.0] * 5),
+        (25, 48.0, [5.0]),
+        (56, 126.0, [6.0] * 5),
+        (61, 48.0, [5.0]),
+        (90, 126.0, [20.0] * 5),
+        (95, 48.0, [5.0]),
+    )
+    monkeypatch.setattr(
+        zxtm,
+        "load_zx_lidar_fl_data",
+        lambda **kw: zx_df.loc[(zx_df.index >= kw["start_dt"]) & (zx_df.index < kw["end_dt_excl"])],
+    )
+    start = T0 + pd.Timedelta(minutes=1)
+
+    means = load_zxtm_minute_df(start_dt=start, end_dt_excl=start + pd.Timedelta(minutes=1), lidar_dir=tmp_path)
+
+    assert list(means.index) == [start]
+    assert pd.isna(means.loc[start, HUB_LEFT_126])
+
+
 def test_load_zxtm_minute_df_raises_when_the_period_has_no_data(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

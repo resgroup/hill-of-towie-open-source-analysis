@@ -384,7 +384,8 @@ def lidar_block_means(predictions: pd.DataFrame, truth: pd.DataFrame) -> tuple[p
     block start; the measured one also has ``LIDAR_MINUTES_COL``, the minutes averaged.
     """
     lidar = scored_minutes(truth)["lidar"]
-    p, t = predictions.loc[lidar, list(LOS_COLS)], truth.loc[lidar, list(LOS_COLS)]
+    t = truth.loc[lidar, list(LOS_COLS)]
+    p = predictions.loc[t.index, list(LOS_COLS)]
     block = pd.DatetimeIndex(t.index).floor(LIDAR_BLOCK)
     t_means = t.groupby(block).mean()
     t_means[LIDAR_MINUTES_COL] = t.groupby(block).size()

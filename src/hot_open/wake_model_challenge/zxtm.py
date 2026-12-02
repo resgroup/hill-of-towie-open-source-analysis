@@ -52,6 +52,7 @@ LOS_RANGE_M = 126.0
 SIDES = ("Left", "Right")
 MIN_STAYS_PER_MINUTE = 2
 MAX_ROW_GAP = pd.Timedelta(seconds=3)
+LOAD_MARGIN = pd.Timedelta(minutes=1)
 RANGE_COL = "Range (m)"
 SEGMENT_LEVELS = ["range_m", "segment_height_m", "side"]
 
@@ -152,19 +153,21 @@ def load_zxtm_minute_df(
     """Load the ZXTM fastlog and return ``zxtm_minute_means`` for ``start_dt`` to ``end_dt_excl``.
 
     ``lidar_dir`` defaults to ``lidar_data`` in the configured data directory. ``NoZxtmDataError`` is raised if the
-    ZXTM has no data in the period.
+    ZXTM has no data in the period. Rows within ``LOAD_MARGIN`` either side are loaded too, so stays that cross
+    the period's edges are whole, and the minutes are then trimmed to the period.
     """
     zx_df = load_zx_lidar_fl_data(
         data_dir=lidar_dir or get_data_dir() / "lidar_data",
         lidar_unit_id=ZXTM_UNIT_ID,
-        start_dt=start_dt,
-        end_dt_excl=end_dt_excl,
+        start_dt=start_dt - LOAD_MARGIN,
+        end_dt_excl=end_dt_excl + LOAD_MARGIN,
         remove_bad_values=True,
     )
-    if zx_df.empty:
+    if zx_df.empty or not ((zx_df.index >= start_dt) & (zx_df.index < end_dt_excl)).any():
         msg = f"no ZXTM {ZXTM_UNIT_ID} fastlog data from {start_dt} to {end_dt_excl}"
         raise NoZxtmDataError(msg)
-    return zxtm_minute_means(zx_df)
+    minute_means = zxtm_minute_means(zx_df)
+    return minute_means.loc[(minute_means.index >= start_dt) & (minute_means.index < end_dt_excl)]
 
 
 def left_minus_right(df: pd.DataFrame, *, height_m: float = HUB_HEIGHT_M) -> pd.DataFrame:

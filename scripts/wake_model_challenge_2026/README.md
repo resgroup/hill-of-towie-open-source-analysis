@@ -189,8 +189,14 @@ the example assumes T07 faces T03's wind direction. Geometry, as confirmed by ZX
   equivalent, in rows with `Range (m)` equal to 126. The beams there are about 33 m either side of the axis.
 - An LOS speed is the wind speed component along the beam, about 15° off the axis, and is reported as a
   magnitude: never negative.
-- The minute mean is the mean of the high-resolution (`Wind_` file) values in the minute, bad values removed
-  (`hot_open.wake_model_challenge.zxtm.zxtm_minute_means`).
+- The ZXTM measures one range at a time, about 5 s at each of its six ranges in turn, so the 126 m range is
+  measured for only about 10 s of each minute, in two stays. Each high-resolution (`Wind_` file) row is a rolling
+  mean of about 3 s of scans, so the rows of one stay are near copies of each other, and the first row of a stay
+  is usually a bad value.
+- The minute mean averages stays, not rows: each stay's value is the mean of its valid rows, it belongs to the
+  minute holding its midpoint, and a minute needs two valid stays
+  (`hot_open.wake_model_challenge.zxtm.zxtm_minute_means`). Two short looks at a turbulent wake make a noisy
+  minute mean, which is why the L−R term is scored on 10-minute blocks (see [How it is scored](#how-it-is-scored)).
 
 ## Working from the installed package
 
@@ -236,7 +242,7 @@ minute of every period, 3,450 rows.
 | `timestamp_utc` | Start of the minute, as in the template (`2026-07-18T21:00:00Z`). Do not change. |
 | `pair` | The turbine pair, as in the template. Do not change. |
 | `downstream_power_kW` | Your prediction of the downstream turbine's mean power over that minute. |
-| `zxtm_126m_left_los_ms` | T03 → T07 rows: the ZXTM Left LOS speed, range 126 m, height 59.0 m, minute mean. |
+| `zxtm_126m_left_los_ms` | T03 → T07 rows: the ZXTM Left LOS speed, range 126 m, height 59.0 m, minute mean. Predicted per minute, scored on 10-minute means. |
 | `zxtm_126m_right_los_ms` | T03 → T07 rows: the same for the Right beam. |
 
 A submission is rejected if a column is missing; a timestamp is missing, duplicated or extra; a `pair` differs
@@ -278,35 +284,40 @@ You predict every minute, but only some are scored. A minute is scored for power
   Power limited means `PowerRed_PowerRed` set, or `ActLimit_Power` below 2,300 kW. For T11, whose `ActLimit_Power`
   tracks its power on the scoring days, it instead means `ActLimit_Power` less than 50 kW above its power.
 
-A T03 → T07 minute is scored for the LiDAR as well when both measured LOS values exist. You can work out the
-upstream turbine's part of this from your inputs. The downstream turbine's part and the LiDAR's availability you
-cannot, so the set of scored minutes is not published.
+A T03 → T07 minute is scored for the LiDAR as well (LiDAR-scored) when both measured LOS values exist. You can
+work out the upstream turbine's part of this from your inputs. The downstream turbine's part and the LiDAR's
+availability you cannot, so the set of scored minutes is not published.
 
-For each scored minute:
-
-- **power error** = (predicted downstream power − measured downstream power) / measured upstream power;
-- **L−R** = 100 × (L − R) / ((L + R) / 2), the left-right difference of the two LOS speeds in percent. It is
-  computed from your two predictions and from the two measurements; the **L−R error** is the difference, in
-  percentage points. Only this asymmetry is scored, not the level of the LOS speeds: it is what moves when the
-  wake moves sideways.
+- **Power error**, for each scored minute = (predicted downstream power − measured downstream power) / measured
+  upstream power.
+- **L−R error**, for each 10-minute block (from :00, :10, …) with at least 5 LiDAR-scored minutes. Your L and R
+  predictions are each averaged over the block's LiDAR-scored minutes, and so are the measured L and R. From each
+  pair of means, **L−R** = 100 × (L − R) / ((L + R) / 2), the left-right difference in percent; the L−R error is
+  the difference between yours and the measured one, in percentage points. Only this asymmetry is scored, not
+  the level of the LOS speeds: it is what moves when the wake moves sideways. It is scored on blocks rather than
+  minutes because a measured LOS minute mean is only two short looks at the wake (see
+  [The ZXTM LiDAR on T07](#the-zxtm-lidar-on-t07)), so a minute's L−R is too noisy to score on its own. You still
+  predict every minute, and only the block's LiDAR-scored minutes go into its means.
 
 There are three power terms, one per upstream turbine (T03, T11, and T07 with its two pairs pooled), each the
-root mean square of the power error over that turbine's scored minutes, and one L−R term:
+root mean square of the power error over that turbine's scored minutes, and one L−R term, the root mean square of
+the L−R error over the scored blocks:
 
 ```
-score = 0.25 × (RMSE_T03 + RMSE_T11 + RMSE_T07) / 0.4  +  0.25 × RMSE_L−R / 30
+score = 0.25 × (RMSE_T03 + RMSE_T11 + RMSE_T07) / 0.4  +  0.25 × RMSE_L−R / 20
 ```
 
-Lower is better, and a perfect submission scores 0. The divisors 0.4 and 30 are round numbers chosen by hand, near
-the per-minute errors of a simple empirical model without steering on toggle-on T03 → T07 minutes in the datapack.
-They only put the four terms on a similar scale; a score of about 1 is a rough "no better than ignoring steering".
-Per-minute data is noisy and no model gets near 0.
+Lower is better, and a perfect submission scores 0. The divisors 0.4 and 20 are round numbers chosen by hand, near
+the errors of a simple empirical model without steering on toggle-on T03 → T07 minutes in the datapack: per
+minute for power, per 10-minute block for L−R. They only put the four terms on a similar scale; a score of about 1
+is a rough "no better than ignoring steering". The measurements are noisy and no model gets near 0.
 
 ## Scoring yourself on training data
 
 You can score a model the same way on any period in the public datapack. `training_truth` builds the measured
 values for a pair and period in the scorer's format, with the same minute averaging, direction smoothing and
-normal-operation rules, and `score_training` returns the RMSE terms and how many minutes were scored:
+normal-operation rules, and `score_training` returns the RMSE terms and how many minutes and L−R blocks were
+scored:
 
 ```python
 import pandas as pd
@@ -327,7 +338,7 @@ score_training(predictions, truth)
   has no 1 Hz power in the datapack. For T07 → T08, `training_truth_10min` gives T08's 10-minute SCADA power beside
   10-minute means of T07's wind direction, wind speed and power, and how many of the ten minutes pass T07's part
   of the scored-minute filter. Whether T08 operated normally is not known at that resolution, and there is no
-  10-minute score: the challenge is scored per minute. T07 does not steer in the datapack period.
+  10-minute power score: power is scored per minute. T07 does not steer in the datapack period.
 - The period can be months long.
 - The truth has no toggle column. To score toggle-on and toggle-off minutes separately, split the truth by the
   toggle state from `minute_data.make_minute_df` and score each part.

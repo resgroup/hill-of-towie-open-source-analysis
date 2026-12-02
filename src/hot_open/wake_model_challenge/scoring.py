@@ -11,19 +11,20 @@ pair filled in.
 
 The scorer picks the scored minutes from the truth file: upstream consensus wind direction in the pair's window,
 upstream nacelle wind speed in ``WS_RANGE_MS``, both turbines operating normally all minute and upstream power
-above ``MIN_UPSTREAM_POWER_KW``. The LiDAR term also needs both measured LOS values. Per scored minute:
+above ``MIN_UPSTREAM_POWER_KW``. A minute is LiDAR-scored when it is scored and has both measured LOS values.
 
-- power error = (predicted downstream - measured downstream) / measured upstream;
-- L-R = 100 (|L| - |R|) / ((|L| + |R|) / 2), from predicted and from measured LOS; the error is their difference
-  in percentage points.
+- power error, per scored minute = (predicted downstream - measured downstream) / measured upstream;
+- L-R error, per ``LIDAR_BLOCK`` block with at least ``MIN_LIDAR_MINUTES_PER_BLOCK`` LiDAR-scored minutes: L and
+  R are each averaged over those minutes, predicted and measured alike, and the error is the difference between
+  the predicted and measured L-R = 100 (|L| - |R|) / ((|L| + |R|) / 2), in percentage points.
 
 There is one power term per upstream turbine (T03, T11, T07), each the RMSE of the power error pooled over that
-turbine's periods, and one L-R term::
+turbine's periods, and one L-R term, the RMSE over blocks::
 
     score = POWER_WEIGHT sum(RMSE(power error) / POWER_NORMALISER) + LR_WEIGHT RMSE(L-R error) / LR_NORMALISER_PCT
 
-Lower is better. The normalisers are about the per-minute errors of a model that ignores steering on T03 -> T07,
-so about 1 is no better than ignoring steering there.
+Lower is better. The normalisers are about the errors of a model that ignores steering on T03 -> T07, so about 1
+is no better than ignoring steering there.
 
 Usage::
 
@@ -109,9 +110,12 @@ SCORING_PERIODS = tuple(sorted((start, end, pair.name) for pair in PAIRS for sta
 WS_RANGE_MS = (6.0, 12.0)
 MIN_UPSTREAM_POWER_KW = 150.0
 POWER_NORMALISER = 0.4
-LR_NORMALISER_PCT = 30.0
+LR_NORMALISER_PCT = 20.0
 POWER_WEIGHT = 0.25
 LR_WEIGHT = 0.25
+LIDAR_BLOCK = "10min"
+MIN_LIDAR_MINUTES_PER_BLOCK = 5
+LIDAR_MINUTES_COL = "lidar_minutes"
 
 TIMESTAMP_COL = "timestamp_utc"
 PAIR_COL = "pair"
@@ -287,7 +291,7 @@ def score_submission(submission: pd.DataFrame, truth: pd.DataFrame) -> dict[str,
 
     ``submission`` is as returned by ``validate_submission``; ``truth`` has the ``TRUTH_COLS``, indexed by UTC
     minute start, and must cover every submission timestamp with the same pair. The power terms are keyed by
-    upstream turbine, e.g. ``power_rmse_T03`` and ``power_minutes_T03``.
+    upstream turbine, e.g. ``power_rmse_T03`` and ``power_minutes_T03``; the L-R term also has ``lidar_blocks``.
     """
     truth = truth.copy()
     truth.index = pd.DatetimeIndex(truth.index).tz_convert("UTC")
@@ -307,7 +311,7 @@ def score_submission(submission: pd.DataFrame, truth: pd.DataFrame) -> dict[str,
             raise ValueError(msg)
         score += POWER_WEIGHT * float(terms[f"power_rmse_{wtg}"]) / POWER_NORMALISER
     if "lr_rmse_pct_points" not in terms:
-        msg = "no scored LiDAR minutes"
+        msg = "no scored LiDAR blocks"
         raise ValueError(msg)
     score += LR_WEIGHT * float(terms["lr_rmse_pct_points"]) / LR_NORMALISER_PCT
     return {"score": score, **terms}
@@ -319,9 +323,9 @@ def score_training(predictions: pd.DataFrame, truth: pd.DataFrame) -> dict[str, 
     ``truth`` has the ``TRUTH_COLS`` indexed by UTC minute start, e.g. from ``truth.training_truth``, and may hold
     several pairs and periods. ``predictions`` has the ``VALUE_COLS`` on the same index; the LOS columns are only
     read in LiDAR pairs' minutes. The terms are computed exactly as in ``score_submission``, for the upstream
-    turbines and the LiDAR term that have scored minutes. There is no overall score, because not every term need
-    be present. ``ValueError`` is raised if a scored minute has a missing or non-finite prediction or a negative
-    LOS speed, or if no minute is scored.
+    turbines that have scored minutes and the LiDAR term if a block is scored. There is no overall score, because
+    not every term need be present. ``ValueError`` is raised if a scored minute has a missing or non-finite
+    prediction or a negative LOS speed, or if no minute is scored.
     """
     missing_cols = [col for col in VALUE_COLS if col not in predictions.columns]
     if missing_cols:
@@ -361,14 +365,31 @@ def _score_terms(predictions: pd.DataFrame, truth: pd.DataFrame) -> dict[str, fl
         p, t = predictions.loc[scored], truth.loc[scored]
         terms[f"power_rmse_{wtg}"] = _rmse((p[DOWNSTREAM_POWER_COL] - t[DOWNSTREAM_POWER_COL]) / t[UPSTREAM_POWER_COL])
         terms[f"power_minutes_{wtg}"] = int(scored.sum())
-    if mask["lidar"].any():
-        p, t = predictions.loc[mask["lidar"]], truth.loc[mask["lidar"]]
+    p, t = lidar_block_means(predictions, truth)
+    if len(t):
         terms["lr_rmse_pct_points"] = _rmse(
             left_minus_right_pct(left=p[LEFT_LOS_COL], right=p[RIGHT_LOS_COL])
             - left_minus_right_pct(left=t[LEFT_LOS_COL], right=t[RIGHT_LOS_COL])
         )
-        terms["lidar_minutes"] = int(mask["lidar"].sum())
+        terms["lidar_minutes"] = int(t[LIDAR_MINUTES_COL].sum())
+        terms["lidar_blocks"] = len(t)
     return terms
+
+
+def lidar_block_means(predictions: pd.DataFrame, truth: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Return the predicted and measured LOS means over the LiDAR-scored minutes of each scored block.
+
+    Blocks are ``LIDAR_BLOCK`` long from the clock hour; a block is scored when it has at least
+    ``MIN_LIDAR_MINUTES_PER_BLOCK`` minutes marked ``lidar`` by ``scored_minutes``. Both frames are indexed by
+    block start; the measured one also has ``LIDAR_MINUTES_COL``, the minutes averaged.
+    """
+    lidar = scored_minutes(truth)["lidar"]
+    p, t = predictions.loc[lidar, list(LOS_COLS)], truth.loc[lidar, list(LOS_COLS)]
+    block = pd.DatetimeIndex(t.index).floor(LIDAR_BLOCK)
+    t_means = t.groupby(block).mean()
+    t_means[LIDAR_MINUTES_COL] = t.groupby(block).size()
+    t_means = t_means.loc[t_means[LIDAR_MINUTES_COL] >= MIN_LIDAR_MINUTES_PER_BLOCK]
+    return p.groupby(block).mean().loc[t_means.index], t_means
 
 
 def main() -> None:

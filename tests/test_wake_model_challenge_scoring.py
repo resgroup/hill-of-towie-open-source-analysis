@@ -10,6 +10,7 @@ from hot_open.wake_model_challenge.scoring import (
     LEFT_LOS_COL,
     LOS_COLS,
     LR_NORMALISER_PCT,
+    MIN_LIDAR_MINUTES_PER_BLOCK,
     MIN_UPSTREAM_POWER_KW,
     PAIR_COL,
     PAIRS,
@@ -318,6 +319,7 @@ def test_perfect_submission_scores_zero() -> None:
         "power_minutes_T07": 930,
         "lr_rmse_pct_points": 0.0,
         "lidar_minutes": 1020,
+        "lidar_blocks": 102,
     }
 
 
@@ -386,20 +388,84 @@ def test_t07_term_pools_both_of_its_downstream_turbines() -> None:
 def test_unscored_minutes_do_not_count() -> None:
     """Minutes outside the speed window, or missing LOS, don't count however wrong the prediction."""
     truth = _truth()
-    unscored = truth.index[::2]
+    lidar = truth[PAIR_COL].eq(LIDAR_PAIR)
+    unscored = truth.index[~lidar][::2]
     truth.loc[unscored, UPSTREAM_WS_COL] = 3.0
-    lidar_rows = truth.index[truth[PAIR_COL].eq(LIDAR_PAIR)]
-    truth.loc[lidar_rows[1::4], list(LOS_COLS)] = np.nan
+    lidar_rows = truth.index[lidar]
+    truth.loc[lidar_rows[1::10], UPSTREAM_WS_COL] = 3.0
+    truth.loc[lidar_rows[2::10], list(LOS_COLS)] = np.nan
     values = _values(truth)
     values.loc[unscored, DOWNSTREAM_POWER_COL] = 1e6
-    values[list(LOS_COLS)] = values[list(LOS_COLS)].fillna(10.0)
-    values.loc[values[PAIR_COL].ne(LIDAR_PAIR), list(LOS_COLS)] = np.nan
+    values.loc[lidar_rows[1::10], [DOWNSTREAM_POWER_COL, *LOS_COLS]] = [1e6, 10.0, 10.0]
+    values.loc[lidar_rows[2::10], list(LOS_COLS)] = 10.0
 
     result = score_submission(validate_submission(_submission_csv_df(values)), truth)
 
     assert result["score"] == pytest.approx(0.0)
-    assert result["power_minutes_T03"] + result["power_minutes_T11"] + result["power_minutes_T07"] == N_MINUTES // 2
-    assert result["lidar_minutes"] < result["power_minutes_T03"]
+    assert result["power_minutes_T11"] + result["power_minutes_T07"] == (N_MINUTES - 1020) // 2
+    assert result["power_minutes_T03"] == 1020 - 102
+    assert result["lidar_minutes"] == 1020 - 2 * 102
+    assert result["lidar_blocks"] == 102
+
+
+def _lidar_block_truth(n_minutes: int = 10) -> pd.DataFrame:
+    """Ten T03 -> T07 minutes, one 10-minute block, measured L 11 and R 9 (L-R +20 %)."""
+    return _training_truth().iloc[:n_minutes]
+
+
+def test_lr_is_scored_on_block_means_of_l_and_r() -> None:
+    """Per-minute L-R errors that average out over the block score 0: L and R are averaged before L-R."""
+    truth = _lidar_block_truth()
+    predictions = _training_predictions(truth)
+    predictions[LEFT_LOS_COL] = np.tile([10.0, 12.0], 5)
+    predictions[RIGHT_LOS_COL] = np.tile([10.0, 8.0], 5)
+
+    terms = score_training(predictions, truth)
+
+    assert terms["lr_rmse_pct_points"] == pytest.approx(0.0)
+    assert terms["lidar_blocks"] == 1
+
+
+def test_lr_block_averages_only_its_lidar_scored_minutes() -> None:
+    """A wrong prediction in a block's unscored minute leaves the block's L-R error unchanged."""
+    truth = _lidar_block_truth()
+    truth.loc[truth.index[0], UPSTREAM_WS_COL] = 3.0
+    truth.loc[truth.index[1], RIGHT_LOS_COL] = np.nan
+    predictions = _training_predictions(truth)
+    predictions[[LEFT_LOS_COL, RIGHT_LOS_COL]] = [11.0, 9.0]
+    predictions.loc[truth.index[:2], [LEFT_LOS_COL, RIGHT_LOS_COL]] = [1.0, 20.0]
+
+    terms = score_training(predictions, truth)
+
+    assert terms["lr_rmse_pct_points"] == pytest.approx(0.0)
+    assert terms["lidar_minutes"] == 8
+
+
+@pytest.mark.parametrize(
+    ("n_scored", "blocks"), [(MIN_LIDAR_MINUTES_PER_BLOCK, 1), (MIN_LIDAR_MINUTES_PER_BLOCK - 1, 0)]
+)
+def test_lr_block_needs_enough_lidar_scored_minutes(n_scored: int, blocks: int) -> None:
+    """A block with fewer than the minimum LiDAR-scored minutes has no L-R term, though its minutes score power."""
+    truth = _lidar_block_truth()
+    truth.loc[truth.index[n_scored:], list(LOS_COLS)] = np.nan
+
+    terms = score_training(_training_predictions(truth), truth)
+
+    assert terms["power_minutes_T03"] == len(truth)
+    assert terms.get("lidar_blocks", 0) == blocks
+
+
+def test_lr_blocks_start_on_the_clock_ten_minutes() -> None:
+    """Ten minutes from 00:05 fall in two blocks of five, not one block starting at 00:05."""
+    index = pd.date_range("2026-02-20 00:05", periods=10, freq="1min", tz="UTC", name=TIMESTAMP_COL)
+    truth = _lidar_block_truth().set_axis(index)
+    predictions = _training_predictions(truth)
+    predictions.loc[index[:5], [LEFT_LOS_COL, RIGHT_LOS_COL]] = [11.0, 9.0]
+
+    terms = score_training(predictions, truth)
+
+    assert terms["lidar_blocks"] == 2
+    assert terms["lr_rmse_pct_points"] == pytest.approx(np.sqrt(20.0**2 / 2))
 
 
 def test_power_error_is_relative_to_measured_upstream_power() -> None:
@@ -466,6 +532,7 @@ def test_score_training_returns_the_terms_present_without_an_overall_score() -> 
         "power_minutes_T03": 9,
         "lr_rmse_pct_points": pytest.approx(20.0),
         "lidar_minutes": 9,
+        "lidar_blocks": 1,
     }
 
 

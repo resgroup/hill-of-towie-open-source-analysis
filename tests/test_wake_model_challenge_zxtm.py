@@ -21,6 +21,7 @@ from hot_open.wake_model_challenge.zxtm import (
     los_magnitude,
     mean_arc_lateral,
     probe_points,
+    probe_points_for_yaws,
     zxtm_minute_means,
 )
 
@@ -122,6 +123,27 @@ def test_wind_along_the_axis_gives_u_cos_15_on_every_probe() -> None:
     los = los_magnitude(u=8.0, wd_deg=200.0, points=points)
 
     np.testing.assert_allclose(los, 8.0 * np.cos(np.deg2rad(HALF_ANGLE_DEG)))
+
+
+def test_probe_points_for_yaws_matches_probe_points_one_yaw_at_a_time() -> None:
+    """The vectorised probes must be exactly the single-yaw probes stacked, with LOS computed row by row."""
+    yaws = pd.Series(
+        [200.0, 215.5, 359.0],
+        index=pd.date_range("2026-02-20", periods=3, freq="1min", tz="UTC", name="timestamp_utc"),
+    )
+    wds = np.array([205.0, 210.0, 5.0])
+
+    points = probe_points_for_yaws(rotor_x=10.0, rotor_y=20.0, yaw_pos_deg=yaws)
+    n_probes = len(probe_points(rotor_x=0.0, rotor_y=0.0, yaw_pos_deg=0.0))
+    los = los_magnitude(u=8.0, wd_deg=np.repeat(wds, n_probes), points=points)
+
+    assert points.index.names == ["timestamp_utc", "range_m", "segment_height_m", "side"]
+    for (timestamp, yaw), wd in zip(yaws.items(), wds, strict=True):
+        single = probe_points(rotor_x=10.0, rotor_y=20.0, yaw_pos_deg=yaw)
+        pd.testing.assert_frame_equal(pd.DataFrame(points.xs(timestamp, level="timestamp_utc")), single)
+        np.testing.assert_allclose(
+            los[points.index.get_level_values(0) == timestamp], los_magnitude(u=8.0, wd_deg=wd, points=single)
+        )
 
 
 def test_wind_from_the_right_of_the_axis_reads_faster_on_the_right_beam() -> None:

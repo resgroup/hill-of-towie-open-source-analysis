@@ -20,6 +20,7 @@ def isolated_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
         monkeypatch.delenv(var, raising=False)
     repo_root = tmp_path / "lib_repo"
     repo_root.mkdir()
+    (repo_root / "pyproject.toml").touch()
     monkeypatch.setattr(settings, "REPO_ROOT", repo_root)
     monkeypatch.setattr(settings, "REPO_NAME", repo_root.stem)
     settings._load_env.cache_clear()  # noqa: SLF001
@@ -73,6 +74,19 @@ class TestDotenvPrecedence:
         if find_dotenv(usecwd=True):
             pytest.skip("a .env exists above the temp dir, so the cwd branch cannot be ruled out here")
         assert settings.get_data_dir() == isolated_env / "from_lib"
+
+    def test_an_installed_package_reads_no_dotenv_beside_site_packages(
+        self, isolated_env: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Installed, REPO_ROOT is a folder inside the environment, so a .env found there is not this repo's."""
+        unrelated = isolated_env / "unrelated"
+        unrelated.mkdir()
+        (settings.REPO_ROOT / "pyproject.toml").unlink()
+        _write_dotenv(settings.REPO_ROOT, HOT_OPEN_DATA_DIR=str(isolated_env / "from_lib"))
+        monkeypatch.chdir(unrelated)
+        if find_dotenv(usecwd=True):
+            pytest.skip("a .env exists above the temp dir, so the cwd branch cannot be ruled out here")
+        assert settings.get_data_dir() != isolated_env / "from_lib"
 
     def test_explicit_dotenv_path_wins_over_both(self, isolated_env: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         app = isolated_env / "app_repo"
@@ -138,6 +152,7 @@ class TestFallbackSurvivesMissingMainFile:
         (pkg / "__init__.py").touch()
         (pkg / "settings.py").write_text(Path(settings.__file__).read_text(encoding="utf-8"), encoding="utf-8")
         (repo_root / ".env").write_text(f"HOT_OPEN_DATA_DIR={tmp_path / 'from_lib'}\n")
+        (repo_root / "pyproject.toml").touch()
         unrelated = tmp_path / "unrelated"
         unrelated.mkdir()
 

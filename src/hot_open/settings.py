@@ -18,9 +18,10 @@ def _load_env() -> None:
     """Populate os.environ from .env files, once per process.
 
     Precedence, highest first: the real environment, ``HOT_OPEN_DOTENV``, the nearest .env above
-    the current working directory (the application's), then ``REPO_ROOT/.env``. The last is an
-    explicit path because ``find_dotenv()`` falls back to the cwd when ``__main__`` has no
-    ``__file__`` (REPL, Jupyter). Tests that write a .env must call ``_load_env.cache_clear()``.
+    the current working directory (the application's), then ``REPO_ROOT/.env`` in a clone of the
+    repository. The last is an explicit path because ``find_dotenv()`` falls back to the cwd when
+    ``__main__`` has no ``__file__`` (REPL, Jupyter); an installed package has no repository root.
+    Tests that write a .env must call ``_load_env.cache_clear()``.
     """
     explicit = os.getenv("HOT_OPEN_DOTENV")
     if explicit:
@@ -29,7 +30,7 @@ def _load_env() -> None:
     if cwd_dotenv:
         load_dotenv(cwd_dotenv, override=False)
     repo_dotenv = REPO_ROOT / ".env"
-    if repo_dotenv.is_file():
+    if (REPO_ROOT / "pyproject.toml").is_file() and repo_dotenv.is_file():
         load_dotenv(repo_dotenv, override=False)
 
 

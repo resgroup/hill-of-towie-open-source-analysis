@@ -102,13 +102,16 @@ def run_floris(
     return pd.DataFrame(fmodel.get_turbine_powers() / 1000, index=index, columns=turbine_names)
 
 
-def yaw_angles_for(*, df: pd.DataFrame, turbine_names: list[str], wtg: str) -> npt.NDArray[np.float64]:
+def yaw_angles_for(
+    *, df: pd.DataFrame, turbine_names: list[str], wtg: str, misalignment_col: str | None = None
+) -> npt.NDArray[np.float64]:
     """Return a FLORIS yaw array with ``wtg``'s measured misalignment and zero yaw on every other turbine.
 
-    The measured misalignment (yaw position minus wind direction) is positive clockwise, so FLORIS gets its negative.
+    The misalignment is read from ``misalignment_col``, by default ``{wtg}_yaw_misalignment``. The measured
+    misalignment (yaw position minus wind direction) is positive clockwise, so FLORIS gets its negative.
     """
     yaw = np.zeros((len(df), len(turbine_names)))
-    yaw[:, turbine_names.index(wtg)] = -df[f"{wtg}_yaw_misalignment"].to_numpy()
+    yaw[:, turbine_names.index(wtg)] = -df[misalignment_col or f"{wtg}_yaw_misalignment"].to_numpy()
     return yaw
 
 

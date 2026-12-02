@@ -4,16 +4,16 @@ The truth has one row per submission minute with the columns ``scoring.TRUTH_COL
 turbine's consensus wind direction, nacelle wind speed and power, both turbines' normal-operation flags, the
 downstream turbine's power and, for the LiDAR pair, the ZXTM 126 m hub-height Left and Right LOS minute means.
 Direction, speed and power are as ``hot_open.wake_model_challenge.minute_data.make_minute_df`` with the upstream
-turbine as the free stream; LOS minute means as ``hot_open.wake_model_challenge.zxtm.zxtm_minute_means``.
+turbine as the free stream; LOS minute means as ``hot_open.wake_model_challenge.zxtm.load_zxtm_minute_df``.
 
 A turbine operates normally in a minute (``normal_minutes``) when it makes power every second and is never known to
 be power limited: its power reduction flag ``PowerRed_PowerRed`` set, or ``ActLimit_Power`` below rated or, for
-T11, whose ``ActLimit_Power`` follows its power in the scoring periods, less than ``MIN_ACT_LIMIT_HEADROOM_KW``
-above its power. The loader stops forward-filling at any second without a power or wind speed sample, so on a quiet
-turbine it drops ``ActLimit_Power`` and ``PowerRed_PowerRed``, which are logged on change, until their next change.
-Each period is therefore loaded from midnight, where the loader has a value for both, and they are forward-filled
-again by ``load_period_fl_df``; a value still missing counts as not limited. Power is forward-filled across logging
-pauses up to ``POWER_FFILL_LIMIT_S``.
+T11, whose ``ActLimit_Power`` can follow its power, less than ``MIN_ACT_LIMIT_HEADROOM_KW`` above its power. The
+loader stops forward-filling at any second without a power or wind speed sample, so on a quiet turbine it drops
+``ActLimit_Power`` and ``PowerRed_PowerRed``, which are logged on change, until their next change. Each period is
+therefore loaded from midnight, where the loader has a value for both, and they are forward-filled again by
+``load_period_fl_df``; a value still missing counts as not limited. Power is forward-filled across logging pauses
+up to ``POWER_FFILL_LIMIT_S``.
 
 It only runs where the scoring-day fastlog and ZXTM files are available; they are not in the public datapack, and
 the truth file is not published. The DY toggle-state tag is not needed. Fastlog tags are logged on change, so each

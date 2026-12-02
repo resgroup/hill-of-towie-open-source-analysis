@@ -7,6 +7,8 @@ import pytest
 from hot_open.wake_model_challenge import minute_data
 from hot_open.wake_model_challenge.minute_data import (
     ACT_LIMIT_COL,
+    IN_PERIOD_COL,
+    MAX_LEAD,
     MIN_ACT_LIMIT_HEADROOM_KW,
     MINUTE_TAGS,
     POWER_COL,
@@ -15,6 +17,7 @@ from hot_open.wake_model_challenge.minute_data import (
     TI_WINDOW,
     TOGGLE_COL,
     UPSTREAM_SCORED_COL,
+    UPSTREAM_YAW_MISALIGNMENT_COL,
     WD_COL,
     WS_COL,
     YAW_POS_COL,
@@ -27,13 +30,24 @@ from hot_open.wake_model_challenge.minute_data import (
     make_minute_df,
     minute_df_for_period,
     normal_minutes,
+    pair_minute_df,
     rolling_circular_mean_degrees,
     rolling_turbulence_intensity,
     scoring_minute_df,
     upstream_minute_df,
     yaw_misalignment,
 )
-from hot_open.wake_model_challenge.scoring import PAIR_COL, PAIRS_BY_NAME, TIMESTAMP_COL, submission_timestamps
+from hot_open.wake_model_challenge.scoring import (
+    DOWNSTREAM_NORMAL_COL,
+    DOWNSTREAM_POWER_COL,
+    PAIR_COL,
+    PAIRS_BY_NAME,
+    SCORING_PERIODS,
+    TIMESTAMP_COL,
+    UPSTREAM_NORMAL_COL,
+    UPSTREAM_POWER_COL,
+    submission_timestamps,
+)
 from tests.synthetic_fastlog import PAD, one_hz_fl_df, unpadded
 
 WINDOW_START = pd.Timestamp("2026-02-20 00:00", tz="UTC")
@@ -208,6 +222,30 @@ def test_load_period_fl_df_loads_from_midnight_and_forward_fills_status_and_powe
     assert fl_df[("T03", POWER_COL)].isna().sum() == 2
 
 
+@pytest.mark.parametrize("previous_day_exists", [True, False])
+def test_load_period_fl_df_reads_the_previous_day_only_if_it_exists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, previous_day_exists: bool
+) -> None:
+    """A period from midnight on the first day of the data must not ask the loader for a day that is not there."""
+    start = pd.Timestamp("2026-01-01 00:00", tz="UTC")
+    (tmp_path / "FL" / "HOT" / "2304512" / "2026-01-01").mkdir(parents=True)
+    if previous_day_exists:
+        (tmp_path / "FL" / "HOT" / "2304512" / "2025-12-31").mkdir(parents=True)
+    calls = []
+
+    def fake_load(*, start_dt: pd.Timestamp, end_dt_excl: pd.Timestamp, **_: object) -> pd.DataFrame:
+        calls.append(start_dt)
+        index = pd.date_range(start_dt, end_dt_excl, freq="1s", inclusive="left")
+        d = pd.DataFrame({POWER_COL: 800.0, ACT_LIMIT_COL: 2300.0, POWER_RED_COL: 0.0}, index=index)
+        return pd.concat({"T03": d}, axis=1)
+
+    monkeypatch.setattr(minute_data, "load_hot_fl_data", fake_load)
+
+    load_period_fl_df(["T03"], start=start, end_excl=start + pd.Timedelta(minutes=5), fastlog_dirs=[tmp_path])
+
+    assert calls == [start - pd.Timedelta(days=1) if previous_day_exists else start]
+
+
 def test_upstream_minute_df_flags_the_minutes_that_pass_the_upstream_filter(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -232,7 +270,8 @@ def test_upstream_minute_df_flags_the_minutes_that_pass_the_upstream_filter(
     assert minute_df.index.name == TIMESTAMP_COL
     assert len(minute_df) == 6
     assert minute_df[UPSTREAM_SCORED_COL].tolist() == [True, False, False, False, False, True]
-    assert minute_df["T03_normal"].tolist() == [True, True, True, False, True, True]
+    assert minute_df[UPSTREAM_NORMAL_COL].tolist() == [True, True, True, False, True, True]
+    assert not any(col.startswith("T03_") for col in minute_df.columns)
     assert (minute_df[PAIR_COL] == pair.name).all()
 
 
@@ -261,12 +300,53 @@ def test_scoring_minute_df_has_one_row_per_submission_minute(tmp_path: Path, mon
     minute_df = scoring_minute_df(fastlog_dirs=[tmp_path])
 
     assert minute_df.index.equals(submission_timestamps())
+    assert minute_df[IN_PERIOD_COL].all()
     assert set(minute_df[PAIR_COL]) == set(PAIRS_BY_NAME)
-    t07_rows = minute_df[PAIR_COL].isin(["T07->T08", "T07->T04"])
-    assert minute_df.loc[t07_rows, "T07_power"].notna().all()
-    assert minute_df.loc[~t07_rows, "T07_power"].isna().all()
+    assert minute_df[UPSTREAM_POWER_COL].notna().all()
+    assert minute_df[UPSTREAM_YAW_MISALIGNMENT_COL].notna().all()
+    assert not any(col.startswith(("T03_", "T07_", "T11_")) for col in minute_df.columns)
     assert minute_df["ws_raw"].notna().all()
     assert pd.Timedelta(0) < PAD
+
+
+def test_pair_minute_df_names_a_training_table_like_the_scoring_inputs_and_truth() -> None:
+    """Training features must come out under the same names as the scoring-day inputs, and power as in the truth."""
+    fl_df = one_hz_fl_df(wtgs=["T03", "T07", "T01"], start=WINDOW_START, n_minutes=3)
+    fl_df[("T03", TOGGLE_COL)] = 1.0
+    minute_df = make_minute_df(fl_df, free_stream_wtg="T03", wtgs=["T03", "T07", "T01"])
+
+    renamed = pair_minute_df(minute_df, PAIRS_BY_NAME["T03->T07"])
+
+    pd.testing.assert_series_equal(renamed[UPSTREAM_POWER_COL], minute_df["T03_power"], check_names=False)
+    pd.testing.assert_series_equal(renamed[DOWNSTREAM_POWER_COL], minute_df["T07_power"], check_names=False)
+    assert {UPSTREAM_NORMAL_COL, DOWNSTREAM_NORMAL_COL, UPSTREAM_YAW_MISALIGNMENT_COL, "upstream_toggle_on"} <= set(
+        renamed.columns
+    )
+    assert "downstream_yaw_position_deg" in renamed.columns
+    assert "T01_power" in renamed.columns
+    assert not any(col.startswith(("T03_", "T07_")) for col in renamed.columns)
+
+
+def test_scoring_minute_df_lead_adds_minutes_before_each_period(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Lagged inputs need minutes before each period; selecting IN_PERIOD_COL must give the template rows back."""
+
+    def fake_load(wtgs: list[str], *, start: pd.Timestamp, end_excl: pd.Timestamp, **_: object) -> pd.DataFrame:
+        fl_df = one_hz_fl_df(wtgs=wtgs, start=start, n_minutes=int((end_excl - start) / pd.Timedelta(minutes=1)))
+        fl_df[(wtgs[0], POWER_RED_COL)] = 0.0
+        return fl_df
+
+    monkeypatch.setattr(minute_data, "load_period_fl_df", fake_load)
+    lead = pd.Timedelta(minutes=5)
+
+    minute_df = scoring_minute_df(fastlog_dirs=[Path()], lead=lead)
+
+    assert minute_df.index[minute_df[IN_PERIOD_COL]].equals(submission_timestamps())
+    assert (~minute_df[IN_PERIOD_COL]).sum() == 5 * len(SCORING_PERIODS)
+    assert minute_df.index[0] == SCORING_PERIODS[0][0] - lead
+    with pytest.raises(ValueError, match="lead must be"):
+        scoring_minute_df(fastlog_dirs=[Path()], lead=MAX_LEAD + pd.Timedelta(minutes=1))
+    with pytest.raises(ValueError, match="whole number of minutes"):
+        scoring_minute_df(fastlog_dirs=[Path()], lead=pd.Timedelta(seconds=30))
 
 
 def test_make_minute_df_normal_flag_is_the_scorers() -> None:

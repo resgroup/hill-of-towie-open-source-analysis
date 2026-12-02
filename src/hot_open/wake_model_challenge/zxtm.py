@@ -76,39 +76,80 @@ def mean_arc_lateral(*, radius: npt.ArrayLike, up: npt.ArrayLike) -> npt.NDArray
         return np.where(swept > 0, (hi - lo) / swept, np.nan)
 
 
-def probe_points(*, rotor_x: float, rotor_y: float, yaw_pos_deg: float) -> pd.DataFrame:
-    """Return one probe per (range, segment height, side) the scan circle reaches, in farm coordinates.
-
-    ``rotor_x`` / ``rotor_y`` is the lidar turbine's rotor centre and ``yaw_pos_deg`` the compass direction the
-    rotor faces. Each probe carries its mean beam vector, whose component along the cone axis is cos 15 deg.
-    """
+def _probe_geometry() -> pd.DataFrame:
     index = pd.MultiIndex.from_product([PROBE_RANGES_M, SEGMENT_HEIGHTS_M, SIDES], names=SEGMENT_LEVELS)
     ranges = index.get_level_values("range_m").to_numpy(dtype=float)
     heights = index.get_level_values("segment_height_m").to_numpy(dtype=float)
     right = np.where(index.get_level_values("side") == "Right", 1.0, -1.0)
     radius = ranges * np.tan(np.deg2rad(HALF_ANGLE_DEG))
     up = heights - CONE_CENTRE_HEIGHT_M
-    reached = np.abs(up) <= radius
-    lateral = right * mean_arc_lateral(radius=radius, up=up)
-    ahead = ranges - LIDAR_BEHIND_ROTOR_M
-    yaw = np.deg2rad(yaw_pos_deg)
-    distance = ranges / np.cos(np.deg2rad(HALF_ANGLE_DEG))
-    points = pd.DataFrame(
+    geometry = pd.DataFrame(
         {
-            "x": rotor_x + ahead * np.sin(yaw) + lateral * np.cos(yaw),
-            "y": rotor_y + ahead * np.cos(yaw) - lateral * np.sin(yaw),
+            "range": ranges,
+            "ahead": ranges - LIDAR_BEHIND_ROTOR_M,
+            "lateral": right * mean_arc_lateral(radius=radius, up=up),
             "z": heights,
-            "beam_x": (ranges * np.sin(yaw) + lateral * np.cos(yaw)) / distance,
-            "beam_y": (ranges * np.cos(yaw) - lateral * np.sin(yaw)) / distance,
-            "beam_z": up / distance,
+            "up": up,
+            "distance": ranges / np.cos(np.deg2rad(HALF_ANGLE_DEG)),
         },
         index=index,
     )
-    return points.loc[reached]
+    return geometry.loc[np.abs(up) <= radius]
 
 
-def los_magnitude(*, u: npt.ArrayLike, wd_deg: float, points: pd.DataFrame) -> npt.NDArray[np.float64]:
-    """Return |LOS| at ``points`` for a horizontal wind of speed ``u`` blowing from ``wd_deg``."""
+def _points(
+    geometry: pd.DataFrame, *, rotor_x: float, rotor_y: float, yaw_rad: npt.NDArray[np.float64]
+) -> dict[str, npt.NDArray[np.float64]]:
+    sin, cos = np.sin(yaw_rad), np.cos(yaw_rad)
+    ahead, lateral, distance = geometry["ahead"].to_numpy(), geometry["lateral"].to_numpy(), geometry["distance"]
+    ranges = geometry["range"].to_numpy()
+    return {
+        "x": rotor_x + ahead * sin + lateral * cos,
+        "y": rotor_y + ahead * cos - lateral * sin,
+        "z": geometry["z"].to_numpy(),
+        "beam_x": (ranges * sin + lateral * cos) / distance.to_numpy(),
+        "beam_y": (ranges * cos - lateral * sin) / distance.to_numpy(),
+        "beam_z": (geometry["up"] / distance).to_numpy(),
+    }
+
+
+def probe_points(*, rotor_x: float, rotor_y: float, yaw_pos_deg: float) -> pd.DataFrame:
+    """Return one probe per (range, segment height, side) the scan circle reaches, in farm coordinates.
+
+    ``rotor_x`` / ``rotor_y`` is the lidar turbine's rotor centre and ``yaw_pos_deg`` the compass direction the
+    rotor faces. Each probe carries its mean beam vector, whose component along the cone axis is cos 15 deg.
+    """
+    geometry = _probe_geometry()
+    yaw_rad = np.full(len(geometry), np.deg2rad(yaw_pos_deg))
+    return pd.DataFrame(_points(geometry, rotor_x=rotor_x, rotor_y=rotor_y, yaw_rad=yaw_rad), index=geometry.index)
+
+
+def probe_points_for_yaws(*, rotor_x: float, rotor_y: float, yaw_pos_deg: pd.Series) -> pd.DataFrame:
+    """Return ``probe_points`` for every yaw in ``yaw_pos_deg`` at once, e.g. one per minute.
+
+    The index is ``yaw_pos_deg``'s index followed by the (range, segment height, side) levels, so a wake model that
+    takes many points can sample them all in one call, and ``los_magnitude`` takes the matching ``u`` and
+    ``wd_deg`` arrays row by row.
+    """
+    geometry = _probe_geometry()
+    n_probes = len(geometry)
+    yaw_rad = np.repeat(np.deg2rad(yaw_pos_deg.to_numpy(dtype=float)), n_probes)
+    tiled = pd.concat([geometry] * len(yaw_pos_deg))
+    index = pd.MultiIndex.from_arrays(
+        [
+            *(np.repeat(yaw_pos_deg.index.get_level_values(i), n_probes) for i in range(yaw_pos_deg.index.nlevels)),
+            *(tiled.index.get_level_values(level) for level in SEGMENT_LEVELS),
+        ],
+        names=[*yaw_pos_deg.index.names, *SEGMENT_LEVELS],
+    )
+    return pd.DataFrame(_points(tiled, rotor_x=rotor_x, rotor_y=rotor_y, yaw_rad=yaw_rad), index=index)
+
+
+def los_magnitude(*, u: npt.ArrayLike, wd_deg: npt.ArrayLike, points: pd.DataFrame) -> npt.NDArray[np.float64]:
+    """Return |LOS| at ``points`` for a horizontal wind of speed ``u`` blowing from ``wd_deg``.
+
+    ``u`` and ``wd_deg`` are each a single value or one value per row of ``points``.
+    """
     wd = np.deg2rad(wd_deg)
     along_beam = -np.sin(wd) * points["beam_x"].to_numpy() - np.cos(wd) * points["beam_y"].to_numpy()
     return np.abs(np.asarray(u, dtype=float) * along_beam)

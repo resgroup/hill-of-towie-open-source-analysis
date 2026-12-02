@@ -35,12 +35,18 @@ from floris import FlorisModel
 
 from hot_open.settings import get_filestore_dir, get_out_dir
 from hot_open.unpack import unpack_local_meta_data
-from hot_open.wake_model_challenge.minute_data import FREE_STREAM_COLS, UPSTREAM_SCORED_COL, upstream_minute_df
+from hot_open.wake_model_challenge.minute_data import (
+    FREE_STREAM_COLS,
+    UPSTREAM_SCORED_COL,
+    UPSTREAM_YAW_MISALIGNMENT_COL,
+    upstream_minute_df,
+)
 from hot_open.wake_model_challenge.scoring import (
     DOWNSTREAM_POWER_COL,
     LEFT_LOS_COL,
     PAIRS,
     RIGHT_LOS_COL,
+    UPSTREAM_POWER_COL,
     UPSTREAM_WTGS,
     TurbinePair,
     submission_template,
@@ -71,10 +77,10 @@ def period_minute_df(
     minute_df["fit_k"] = (
         minute_df[UPSTREAM_SCORED_COL]
         & minute_df[FREE_STREAM_COLS].notna().all(axis=1)
-        & minute_df[f"{wtg}_yaw_misalignment"].notna()
+        & minute_df[UPSTREAM_YAW_MISALIGNMENT_COL].notna()
     )
     n_filled = int(minute_df[FREE_STREAM_COLS].isna().any(axis=1).sum())
-    n_no_yaw = int(minute_df[f"{wtg}_yaw_misalignment"].isna().sum())
+    n_no_yaw = int(minute_df[UPSTREAM_YAW_MISALIGNMENT_COL].isna().sum())
     if n_filled or n_no_yaw:
         logger.info(
             "%s %s: %d minutes with a filled free-stream input, %d with yaw misalignment set to zero",
@@ -84,7 +90,7 @@ def period_minute_df(
             n_no_yaw,
         )
     minute_df[FREE_STREAM_COLS] = minute_df[FREE_STREAM_COLS].ffill().bfill()
-    minute_df[f"{wtg}_yaw_misalignment"] = minute_df[f"{wtg}_yaw_misalignment"].fillna(0.0)
+    minute_df[UPSTREAM_YAW_MISALIGNMENT_COL] = minute_df[UPSTREAM_YAW_MISALIGNMENT_COL].fillna(0.0)
     if minute_df[FREE_STREAM_COLS].isna().any(axis=None):
         msg = f"no usable {wtg} free-stream inputs from {start} to {end_excl}"
         raise ValueError(msg)
@@ -94,12 +100,14 @@ def period_minute_df(
 def fit_k(*, minute_df: pd.DataFrame, wtg: str, fmodel: FlorisModel, turbine_names: list[str]) -> float:
     """Return the zero-bias wind speed scale for ``wtg``'s own power on the ``fit_k`` minutes of ``minute_df``."""
     fit_df = minute_df.loc[minute_df["fit_k"]]
-    yaw = yaw_angles_for(df=fit_df, turbine_names=turbine_names, wtg=wtg)
+    yaw = yaw_angles_for(
+        df=fit_df, turbine_names=turbine_names, wtg=wtg, misalignment_col=UPSTREAM_YAW_MISALIGNMENT_COL
+    )
     k = fit_ws_scale(
         modelled_power_fn=lambda k: run_floris_minutes(
             fmodel, turbine_names=turbine_names, df=fit_df, k=k, yaw_angles=yaw
         )[wtg].to_numpy(),
-        measured_power=fit_df[f"{wtg}_power"],
+        measured_power=fit_df[UPSTREAM_POWER_COL],
     )
     logger.info("%s: fitted k=%.4f on %d minutes", wtg, k, len(fit_df))
     return k
@@ -119,7 +127,9 @@ def make_example_submission(*, fastlog_dirs: list[Path], metadata_df: pd.DataFra
         k = fit_k(minute_df=pd.concat(minute_dfs.values()), wtg=wtg, fmodel=fmodel, turbine_names=turbine_names)
         for pair in pairs:
             df = pd.concat([minute_df for (name, _), minute_df in minute_dfs.items() if name == pair.name])
-            yaw = yaw_angles_for(df=df, turbine_names=turbine_names, wtg=wtg)
+            yaw = yaw_angles_for(
+                df=df, turbine_names=turbine_names, wtg=wtg, misalignment_col=UPSTREAM_YAW_MISALIGNMENT_COL
+            )
             power = run_floris_minutes(fmodel, turbine_names=turbine_names, df=df, k=k, yaw_angles=yaw)
             submission.loc[df.index, DOWNSTREAM_POWER_COL] = power[pair.downstream].to_numpy()
             if pair.lidar:

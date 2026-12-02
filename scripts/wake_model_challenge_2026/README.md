@@ -124,7 +124,8 @@ the turbine's values empty there. `training_truth` and `training_truth_10min` al
 
 ```python
 import pandas as pd
-from hot_open.wake_model_challenge.minute_data import TOGGLE_COL, minute_df_for_period
+from hot_open.wake_model_challenge.minute_data import TOGGLE_COL, minute_df_for_period, pair_minute_df
+from hot_open.wake_model_challenge.scoring import PAIRS_BY_NAME
 
 minutes = minute_df_for_period(
     ["T03", "T07"],
@@ -134,7 +135,14 @@ minutes = minute_df_for_period(
     extra_tags=[TOGGLE_COL],  # adds the toggle-on and toggle-off columns
     allow_missing_days=True,
 )
+minutes = pair_minute_df(minutes, PAIRS_BY_NAME["T03->T07"])
 ```
+
+`minute_df_for_period` names each turbine's columns after the turbine (`T03_power`, `T07_power`, …).
+`pair_minute_df` renames a pair's two turbines by role instead (`upstream_power_kW`, `downstream_power_kW`,
+`upstream_yaw_misalignment_deg`, …), the names the scoring-day minute table and the truth use, so the features
+you train on have the same columns as the ones you will compute for the scoring days. The free-stream columns
+`ws_raw`, `wd` and `ti` are the same in both.
 
 You can also read the tag files yourself. Each is a parquet file with one value
 column named after the tag and a time index in UTC without a time zone. The index is called `TimeStamp` in the
@@ -209,7 +217,7 @@ this repository:
 | Module | What it gives you |
 |---|---|
 | `scoring` | The pairs, periods and filter constants; `submission_template`, `write_submission`, `read_submission`; `score_training`. |
-| `minute_data` | `scoring_minute_df`: one row per submission minute from the scoring-day inputs, with the free-stream inputs, the upstream turbine's power and yaw misalignment, and whether the minute passes the upstream part of the scored-minute filter. `lead=` adds up to an hour of minutes before each period, for inputs lagged by the travel time between the turbines. `upstream_minute_df` does the same for any one period, and `minute_df_for_period` builds the minute table for any turbines over a period of any length. |
+| `minute_data` | `scoring_minute_df`: one row per submission minute from the scoring-day inputs, with the free-stream inputs, the upstream turbine's power and yaw misalignment (in the same `upstream_…` columns whichever turbine is upstream), and whether the minute passes the upstream part of the scored-minute filter. `lead=` adds up to an hour of minutes before each period, for inputs lagged by the travel time between the turbines. `upstream_minute_df` does the same for any one period, and `minute_df_for_period` builds the minute table for any turbines over a period of any length. |
 | `layout` | `turbine_xy`: turbine positions in metres, true north up; `aligned_wind_direction_and_distance` for a pair. |
 | `zxtm` | `probe_points`: where the ZXTM values are measured, for any wake model to sample, and `probe_points_for_yaws` for many yaw directions (one per minute, say) in one frame; `los_magnitude`; the measured minute means. |
 | `truth` | `training_truth`: the measured values for a pair and period in the datapack, for `score_training`. `training_truth_10min`: the same at 10 minutes, for a downstream turbine with no 1 Hz power. |

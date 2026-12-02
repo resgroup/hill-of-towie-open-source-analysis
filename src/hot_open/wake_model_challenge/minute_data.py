@@ -28,6 +28,8 @@ from hot_open.wake_model_challenge.scoring import (
     PAIRS_BY_NAME,
     SCORING_PERIODS,
     TIMESTAMP_COL,
+    UPSTREAM_NORMAL_COL,
+    UPSTREAM_POWER_COL,
     WS_RANGE_MS,
     TurbinePair,
 )
@@ -57,6 +59,17 @@ MIN_ACT_LIMIT_HEADROOM_KW = 50.0
 POWER_FFILL_LIMIT_S = 5
 UPSTREAM_SCORED_COL = "upstream_scored"
 IN_PERIOD_COL = "in_period"
+UPSTREAM_YAW_MISALIGNMENT_COL = "upstream_yaw_misalignment_deg"
+UPSTREAM_YAW_POSITION_COL = "upstream_yaw_position_deg"
+_ROLE_COLS = {
+    "power": "power_kW",
+    "normal": "normal",
+    "yaw_misalignment": "yaw_misalignment_deg",
+    "yaw_position": "yaw_position_deg",
+    "toggle_on": "toggle_on",
+    "toggle_off": "toggle_off",
+    "toggle_mean": "toggle_mean",
+}
 NO_LEAD = pd.Timedelta(0)
 MAX_LEAD = pd.Timedelta(hours=1)
 MINUTE_TAGS = (POWER_COL, WS_COL, ACT_LIMIT_COL, POWER_RED_COL, WD_COL, YAW_POS_COL)
@@ -339,6 +352,21 @@ def minute_df_for_period(  # noqa: PLR0913
     return pd.concat(parts).reindex(index)
 
 
+def pair_minute_df(minute_df: pd.DataFrame, pair: TurbinePair) -> pd.DataFrame:
+    """Return ``minute_df`` with ``pair``'s per-turbine columns named by role instead of turbine.
+
+    ``{wtg}_<name>`` from ``make_minute_df`` becomes ``upstream_<name>`` or ``downstream_<name>``, with a unit
+    suffix as in the scorer's truth: e.g. ``T03_power`` becomes ``UPSTREAM_POWER_COL`` (``upstream_power_kW``) and
+    ``T07_power`` ``DOWNSTREAM_POWER_COL``. Other turbines' and shared columns are kept as they are. Training
+    tables renamed this way have the same columns as ``upstream_minute_df`` and ``scoring_minute_df``.
+    """
+    renames = {}
+    for role, wtg in (("upstream", pair.upstream), ("downstream", pair.downstream)):
+        for name, new in _ROLE_COLS.items():
+            renames[f"{wtg}_{name}"] = f"{role}_{new}"
+    return minute_df.rename(columns=renames)
+
+
 def upstream_minute_df(
     pair: TurbinePair,
     *,
@@ -349,11 +377,12 @@ def upstream_minute_df(
 ) -> pd.DataFrame:
     """Return one row per minute from ``start`` to ``end_excl`` built from ``pair``'s upstream turbine alone.
 
-    The columns are those of ``make_minute_df`` with the upstream turbine as the free stream, plus the pair name and
-    ``UPSTREAM_SCORED_COL``: whether the minute passes the upstream turbine's part of the scored-minute filter
-    (direction in the pair's window, wind speed in ``WS_RANGE_MS``, normal operation and power above
-    ``MIN_UPSTREAM_POWER_KW``). Gaps are left as NaN. ``fastlog_dirs`` and ``allow_missing_days`` are as for
-    ``minute_df_for_period``.
+    The columns are those of ``make_minute_df`` with the upstream turbine as the free stream and its columns named
+    as by ``pair_minute_df`` (``UPSTREAM_POWER_COL``, ``UPSTREAM_NORMAL_COL``, ``UPSTREAM_YAW_MISALIGNMENT_COL``,
+    ``UPSTREAM_YAW_POSITION_COL``), plus the pair name and ``UPSTREAM_SCORED_COL``: whether the minute passes the
+    upstream turbine's part of the scored-minute filter (direction in the pair's window, wind speed in
+    ``WS_RANGE_MS``, normal operation and power above ``MIN_UPSTREAM_POWER_KW``). Gaps are left as NaN.
+    ``fastlog_dirs`` and ``allow_missing_days`` are as for ``minute_df_for_period``.
     """
     wtg = pair.upstream
     minute_df = minute_df_for_period(
@@ -364,11 +393,12 @@ def upstream_minute_df(
         fastlog_dirs=fastlog_dirs,
         allow_missing_days=allow_missing_days,
     )
+    minute_df = pair_minute_df(minute_df, pair)
     minute_df[UPSTREAM_SCORED_COL] = (
         minute_df["wd"].between(*pair.wd_range_deg, inclusive="left")
         & minute_df["ws_raw"].between(*WS_RANGE_MS, inclusive="left")
-        & minute_df[f"{wtg}_normal"].astype("boolean").fillna(value=False).astype(bool)
-        & minute_df[f"{wtg}_power"].gt(MIN_UPSTREAM_POWER_KW)
+        & minute_df[UPSTREAM_NORMAL_COL].astype("boolean").fillna(value=False).astype(bool)
+        & minute_df[UPSTREAM_POWER_COL].gt(MIN_UPSTREAM_POWER_KW)
     )
     minute_df[PAIR_COL] = pair.name
     return minute_df
@@ -377,8 +407,8 @@ def upstream_minute_df(
 def scoring_minute_df(*, fastlog_dirs: Sequence[Path], lead: pd.Timedelta = NO_LEAD) -> pd.DataFrame:
     """Return ``upstream_minute_df`` for every scoring period, one row per submission minute in template order.
 
-    ``fastlog_dirs`` holds the scoring-day inputs. The per-turbine columns are named after each period's upstream
-    turbine, so they are NaN in the other turbines' periods. ``lead``, up to ``MAX_LEAD``, adds that many minutes
+    ``fastlog_dirs`` holds the scoring-day inputs. Every row has the upstream turbine's values in the same columns,
+    whichever turbine that is; ``PAIR_COL`` says which pair. ``lead``, up to ``MAX_LEAD``, adds that many minutes
     before each period, for inputs lagged by the travel time to the downstream turbine; ``IN_PERIOD_COL`` marks
     the submission minutes, and selecting them gives the template's rows.
     """

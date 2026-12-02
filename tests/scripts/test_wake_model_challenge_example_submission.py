@@ -12,6 +12,7 @@ from hot_open.wake_model_challenge.minute_data import (
     POWER_COL,
     POWER_RED_COL,
     TI_WINDOW,
+    UPSTREAM_YAW_MISALIGNMENT_COL,
     WD_COL,
     WS_COL,
     YAW_POS_COL,
@@ -60,4 +61,4 @@ def test_period_minute_df_fills_gaps_and_keeps_them_out_of_the_k_fit(monkeypatch
     assert minute_df.index.equals(pd.date_range(START, END_EXCL, freq="1min", inclusive="left"))
     assert minute_df["fit_k"].tolist() == [True, False, False, False, False, True]
     assert minute_df[FREE_STREAM_COLS].notna().all(axis=None)
-    assert minute_df["T03_yaw_misalignment"].tolist() == pytest.approx([10, 0, 10, 10, 10, 10])
+    assert minute_df[UPSTREAM_YAW_MISALIGNMENT_COL].tolist() == pytest.approx([10, 0, 10, 10, 10, 10])

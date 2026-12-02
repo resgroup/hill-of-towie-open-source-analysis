@@ -17,6 +17,7 @@ from hot_open.wake_model_challenge.minute_data import (
     TI_WINDOW,
     TOGGLE_COL,
     UPSTREAM_SCORED_COL,
+    UPSTREAM_YAW_MISALIGNMENT_COL,
     WD_COL,
     WS_COL,
     YAW_POS_COL,
@@ -29,6 +30,7 @@ from hot_open.wake_model_challenge.minute_data import (
     make_minute_df,
     minute_df_for_period,
     normal_minutes,
+    pair_minute_df,
     rolling_circular_mean_degrees,
     rolling_turbulence_intensity,
     scoring_minute_df,
@@ -36,10 +38,14 @@ from hot_open.wake_model_challenge.minute_data import (
     yaw_misalignment,
 )
 from hot_open.wake_model_challenge.scoring import (
+    DOWNSTREAM_NORMAL_COL,
+    DOWNSTREAM_POWER_COL,
     PAIR_COL,
     PAIRS_BY_NAME,
     SCORING_PERIODS,
     TIMESTAMP_COL,
+    UPSTREAM_NORMAL_COL,
+    UPSTREAM_POWER_COL,
     submission_timestamps,
 )
 from tests.synthetic_fastlog import PAD, one_hz_fl_df, unpadded
@@ -264,7 +270,8 @@ def test_upstream_minute_df_flags_the_minutes_that_pass_the_upstream_filter(
     assert minute_df.index.name == TIMESTAMP_COL
     assert len(minute_df) == 6
     assert minute_df[UPSTREAM_SCORED_COL].tolist() == [True, False, False, False, False, True]
-    assert minute_df["T03_normal"].tolist() == [True, True, True, False, True, True]
+    assert minute_df[UPSTREAM_NORMAL_COL].tolist() == [True, True, True, False, True, True]
+    assert not any(col.startswith("T03_") for col in minute_df.columns)
     assert (minute_df[PAIR_COL] == pair.name).all()
 
 
@@ -295,11 +302,29 @@ def test_scoring_minute_df_has_one_row_per_submission_minute(tmp_path: Path, mon
     assert minute_df.index.equals(submission_timestamps())
     assert minute_df[IN_PERIOD_COL].all()
     assert set(minute_df[PAIR_COL]) == set(PAIRS_BY_NAME)
-    t07_rows = minute_df[PAIR_COL].isin(["T07->T08", "T07->T04"])
-    assert minute_df.loc[t07_rows, "T07_power"].notna().all()
-    assert minute_df.loc[~t07_rows, "T07_power"].isna().all()
+    assert minute_df[UPSTREAM_POWER_COL].notna().all()
+    assert minute_df[UPSTREAM_YAW_MISALIGNMENT_COL].notna().all()
+    assert not any(col.startswith(("T03_", "T07_", "T11_")) for col in minute_df.columns)
     assert minute_df["ws_raw"].notna().all()
     assert pd.Timedelta(0) < PAD
+
+
+def test_pair_minute_df_names_a_training_table_like_the_scoring_inputs_and_truth() -> None:
+    """Training features must come out under the same names as the scoring-day inputs, and power as in the truth."""
+    fl_df = one_hz_fl_df(wtgs=["T03", "T07", "T01"], start=WINDOW_START, n_minutes=3)
+    fl_df[("T03", TOGGLE_COL)] = 1.0
+    minute_df = make_minute_df(fl_df, free_stream_wtg="T03", wtgs=["T03", "T07", "T01"])
+
+    renamed = pair_minute_df(minute_df, PAIRS_BY_NAME["T03->T07"])
+
+    pd.testing.assert_series_equal(renamed[UPSTREAM_POWER_COL], minute_df["T03_power"], check_names=False)
+    pd.testing.assert_series_equal(renamed[DOWNSTREAM_POWER_COL], minute_df["T07_power"], check_names=False)
+    assert {UPSTREAM_NORMAL_COL, DOWNSTREAM_NORMAL_COL, UPSTREAM_YAW_MISALIGNMENT_COL, "upstream_toggle_on"} <= set(
+        renamed.columns
+    )
+    assert "downstream_yaw_position_deg" in renamed.columns
+    assert "T01_power" in renamed.columns
+    assert not any(col.startswith(("T03_", "T07_")) for col in renamed.columns)
 
 
 def test_scoring_minute_df_lead_adds_minutes_before_each_period(monkeypatch: pytest.MonkeyPatch) -> None:

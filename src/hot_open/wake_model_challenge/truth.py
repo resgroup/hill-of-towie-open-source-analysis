@@ -22,6 +22,7 @@ from hot_open.wake_model_challenge.minute_data import (
     UPSTREAM_SCORED_COL,
     day_blocks,
     minute_df_for_period,
+    pair_minute_df,
     upstream_minute_df,
 )
 from hot_open.wake_model_challenge.scoring import (
@@ -58,22 +59,25 @@ def _truth_for_period(  # noqa: PLR0913
     allow_missing_data: bool = False,
 ) -> pd.DataFrame:
     wtgs = [pair.upstream, pair.downstream]
-    minute_df = minute_df_for_period(
-        wtgs,
-        free_stream_wtg=pair.upstream,
-        start=start,
-        end_excl=end_excl,
-        fastlog_dirs=fastlog_dirs,
-        allow_missing_days=allow_missing_data,
+    minute_df = pair_minute_df(
+        minute_df_for_period(
+            wtgs,
+            free_stream_wtg=pair.upstream,
+            start=start,
+            end_excl=end_excl,
+            fastlog_dirs=fastlog_dirs,
+            allow_missing_days=allow_missing_data,
+        ),
+        pair,
     )
     truth = pd.DataFrame(
         {
             UPSTREAM_WD_COL: minute_df["wd"],
             UPSTREAM_WS_COL: minute_df["ws_raw"],
-            UPSTREAM_POWER_COL: minute_df[f"{pair.upstream}_power"],
-            UPSTREAM_NORMAL_COL: minute_df[f"{pair.upstream}_normal"],
-            DOWNSTREAM_NORMAL_COL: minute_df[f"{pair.downstream}_normal"],
-            DOWNSTREAM_POWER_COL: minute_df[f"{pair.downstream}_power"],
+            UPSTREAM_POWER_COL: minute_df[UPSTREAM_POWER_COL],
+            UPSTREAM_NORMAL_COL: minute_df[UPSTREAM_NORMAL_COL],
+            DOWNSTREAM_NORMAL_COL: minute_df[DOWNSTREAM_NORMAL_COL],
+            DOWNSTREAM_POWER_COL: minute_df[DOWNSTREAM_POWER_COL],
             LEFT_LOS_COL: float("nan"),
             RIGHT_LOS_COL: float("nan"),
         }
@@ -167,14 +171,14 @@ def training_truth_10min(
         fastlog_dirs=fastlog_dirs if fastlog_dirs is not None else [get_filestore_dir()],
         allow_missing_days=True,
     )
-    means = minute_df[["ws_raw", f"{pair.upstream}_power"]].resample(ten_min).mean()
+    means = minute_df[["ws_raw", UPSTREAM_POWER_COL]].resample(ten_min).mean()
     wd = circ_mean_resample_degrees(minute_df[["wd"]], resample_timedelta=ten_min)["wd"]
-    complete = minute_df[["wd", "ws_raw", f"{pair.upstream}_power"]].notna().all(axis=1).resample(ten_min).sum()
+    complete = minute_df[["wd", "ws_raw", UPSTREAM_POWER_COL]].notna().all(axis=1).resample(ten_min).sum()
     upstream = pd.DataFrame(
         {
             UPSTREAM_WD_COL: wd,
             UPSTREAM_WS_COL: means["ws_raw"],
-            UPSTREAM_POWER_COL: means[f"{pair.upstream}_power"],
+            UPSTREAM_POWER_COL: means[UPSTREAM_POWER_COL],
         }
     ).where(complete == MINUTES_PER_TEN_MINUTES)
     upstream[UPSTREAM_SCORED_MINUTES_COL] = minute_df[UPSTREAM_SCORED_COL].resample(ten_min).sum().astype(int)

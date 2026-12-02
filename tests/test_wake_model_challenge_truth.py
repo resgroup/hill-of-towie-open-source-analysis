@@ -294,6 +294,8 @@ def test_training_truth_from_minutes_matches_training_truth_without_loading_fast
     truth = training_truth_from_minutes(minutes, pair, lidar_dir=tmp_path)
 
     pd.testing.assert_frame_equal(truth, expected)
+    reversed_truth = training_truth_from_minutes(minutes.iloc[::-1], pair, lidar_dir=tmp_path)
+    pd.testing.assert_frame_equal(reversed_truth, expected.iloc[::-1])
 
 
 def test_training_truth_from_minutes_refuses_minutes_after_the_public_datapack_and_missing_columns() -> None:
@@ -302,6 +304,9 @@ def test_training_truth_from_minutes_refuses_minutes_after_the_public_datapack_a
     late = pd.DataFrame(index=pd.date_range("2026-09-01 02:00", periods=3, freq="1min", tz="UTC"))
     with pytest.raises(ValueError, match="only built for the public datapack"):
         training_truth_from_minutes(late, pair)
+    unsorted = pd.DataFrame(index=pd.DatetimeIndex([START, late.index[0], START + pd.Timedelta(minutes=1)]))
+    with pytest.raises(ValueError, match="only built for the public datapack"):
+        training_truth_from_minutes(unsorted, pair)
     upstream_only = pd.DataFrame({"wd": 209.0, "ws_raw": 8.0}, index=pd.date_range(START, periods=3, freq="1min"))
     with pytest.raises(ValueError, match="missing columns"):
         training_truth_from_minutes(upstream_only, pair)

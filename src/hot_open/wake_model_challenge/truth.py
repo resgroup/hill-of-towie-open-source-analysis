@@ -75,7 +75,7 @@ def _truth_from_minutes(
     minute_df: pd.DataFrame, pair: TurbinePair, *, lidar_dir: Path | None, allow_missing_data: bool
 ) -> pd.DataFrame:
     minute_df = pair_minute_df(minute_df, pair)
-    start, end_excl = minute_df.index[0], minute_df.index[-1] + pd.Timedelta(minutes=1)
+    start, end_excl = minute_df.index.min(), minute_df.index.max() + pd.Timedelta(minutes=1)
     truth = pd.DataFrame(
         {
             UPSTREAM_WD_COL: minute_df["wd"],
@@ -165,7 +165,7 @@ def training_truth_from_minutes(
         msg = "minute_df has no rows"
         raise ValueError(msg)
     index = pd.DatetimeIndex(minute_df.index)
-    _check_public_period(index[0], index[-1] + pd.Timedelta(minutes=1))
+    _check_public_period(index.min(), index.max() + pd.Timedelta(minutes=1))
     minute_df = pair_minute_df(minute_df.set_axis(index.tz_convert("UTC").rename(TIMESTAMP_COL)), pair)
     needed = ["wd", "ws_raw", UPSTREAM_POWER_COL, UPSTREAM_NORMAL_COL, DOWNSTREAM_NORMAL_COL, DOWNSTREAM_POWER_COL]
     missing = [col for col in needed if col not in minute_df.columns]

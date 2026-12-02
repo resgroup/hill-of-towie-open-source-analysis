@@ -36,6 +36,25 @@ can sit a few degrees away from them (see [Things to know about the data](#thing
 the rotor diameter. That is 3,450 minutes in all, 1,020 of them in the
 T03 → T07 pair.
 
+## Setup
+
+Everything except the FLORIS worked example runs from the `hot-open` package, which needs Python 3.10 to 3.13:
+
+```commandline
+pip install hot-open
+```
+
+or, with [uv](https://docs.astral.sh/uv/), in a new project folder (name the Python version, or uv may pick one
+that is too new):
+
+```commandline
+uv init --python 3.13
+uv add hot-open
+```
+
+[The simplest submission](#the-simplest-submission-copy-the-upstream-turbine) below is a complete example that
+needs nothing else.
+
 ## The data
 
 ### Training data: the public datapack
@@ -117,10 +136,34 @@ The cache is also keyed by the list of tags, so loading a turbine-day again with
 
 For months of training data, use `minute_data.minute_df_for_period` (or `truth.training_truth`, which calls it).
 It loads only the six tags the minute table needs, in blocks of a week so that months fit in memory, and gives
-exactly the minute values you will compute for the scoring days. The first run takes around ten seconds per
-turbine-day; a second run comes from the cache. Some turbine-days in the datapack have no turbine tags (T11 on
-2026-03-01, for one): a day like that raises an error unless you pass `allow_missing_days=True`, which leaves
-the turbine's values empty there. `training_truth` and `training_truth_10min` always do that.
+exactly the minute values you will compute for the scoring days. Some turbine-days in the datapack have no turbine
+tags (T11 on 2026-03-01, for one): a day like that raises an error unless you pass `allow_missing_days=True`, which
+leaves the turbine's values empty there. `training_truth` and `training_truth_10min` always do that.
+
+**Budget time for the first load.** It takes 10 to 15 seconds per turbine-day, so January to April for one pair
+(two turbines, 120 days) is about an hour; a second run comes from the cache. For T03 → T07, `training_truth` also
+reads the ZXTM, which adds tens of minutes for the four months. Nothing is printed while it runs unless you turn
+on logging, which gives a line per week:
+
+```python
+import logging
+
+logging.basicConfig(level=logging.INFO)
+```
+
+- **Load only the days you need.** A pair's scored wind direction window is rare for some pairs. To find the days
+  worth loading, load the upstream turbine's consensus wind direction alone, which takes about a second per
+  turbine-day: `load_hot_fl_data(data_dir=..., wtg_numbers=[3], start_dt=..., end_dt_excl=..., tags=[WD_COL])` with
+  `WD_COL` from `minute_data` and `data_dir` the datapack's `Filestore` folder (`hot_open.settings.get_filestore_dir()`). Do not pick days from the 10-minute SCADA nacelle position (`wtc_NacelPos_mean`): it is in the
+  turbine's own north frame, which for some turbines is far from true north.
+- **How much there is.** In January to April there are roughly 5,000 minutes that pass the scored-minute filter
+  for T03 → T07, 10,000 for T11 → T14 and under 2,000 for T07 → T04, which has little wind from its window in
+  those months. T07 → T08 has 10-minute data only.
+- **A warning at the end of the datapack.** A load that runs to 2026-04-30 logs
+  `has no fastlog file for ... (2026-05-01)`. The loader looks ten minutes past the end of each load, and there is
+  no data after April. Nothing is lost.
+- **The 10-minute SCADA loaders** (`load_hot_10min_data`) index each row by the start of its 10 minutes, whichever
+  convention the raw file uses.
 
 ```python
 import pandas as pd
@@ -142,7 +185,20 @@ minutes = pair_minute_df(minutes, PAIRS_BY_NAME["T03->T07"])
 `pair_minute_df` renames a pair's two turbines by role instead (`upstream_power_kW`, `downstream_power_kW`,
 `upstream_yaw_misalignment_deg`, …), the names the scoring-day minute table and the truth use, so the features
 you train on have the same columns as the ones you will compute for the scoring days. The free-stream columns
-`ws_raw`, `wd` and `ti` are the same in both.
+`ws_raw`, `wd` and `ti` are the same in both. A training table also has the downstream turbine's columns and, if
+you asked for the toggle tag, the toggle columns; the scoring-day table has neither, so leave them out of your
+features.
+
+Three things about the minute values that are easy to miss:
+
+- `ti` is the standard deviation over the mean of the 1 Hz nacelle wind speed in a 10-minute window centred on the
+  minute. It is not clipped, so it can be very low in steady wind and high in gusty or low wind; the FLORIS
+  example clips it to 0.03 to 0.30 before giving it to the model.
+- A turbine's yaw misalignment and yaw position are empty for a minute unless every second of it has a value,
+  and `ti` is empty where more than a tenth of its window is missing. A few scoring-day minutes have gaps like
+  this, and you still have to predict them.
+- Of the `extra_tags`, only the toggle tag makes columns. Any other tag is loaded but does not appear in the
+  minute table; read it with `load_hot_fl_data` if you want it.
 
 You can also read the tag files yourself. Each is a parquet file with one value
 column named after the tag and a time index in UTC without a time zone. The index is called `TimeStamp` in the
@@ -197,6 +253,10 @@ assumes T07 faces T03's wind direction. Geometry, as confirmed by ZX Lidars and 
   right are as seen from the nacelle looking upwind. The values to predict are at **range 126 m, segment height
   59.0 m** (hub height): datapack columns `Left LOS Speed (m/s) at Rotor Segment Height 59.0m` and the `Right`
   equivalent, in rows with `Range (m)` equal to 126. The beams there are about 33 m either side of the axis.
+  (The data dictionary calls the range the distance "along the beam axis"; it means this cone axis.)
+- When the wind direction is greater than the bearing to T03 (wind from further west), T03's wake passes T07 on
+  the Left beam's side, so Left is the slower beam and L−R is negative; with the wind from the other side it is
+  the Right beam. Plot the measured L−R against wind direction in the datapack to see where it changes sign.
 - An LOS speed is the wind speed component along the beam, about 15° off the axis, and is reported as a
   magnitude: never negative.
 - The ZXTM measures one range at a time, about 5 s at each of its six ranges in turn, so the 126 m range is
@@ -220,7 +280,7 @@ this repository:
 | `minute_data` | `scoring_minute_df`: one row per submission minute from the scoring-day inputs, with the free-stream inputs, the upstream turbine's power and yaw misalignment (in the same `upstream_…` columns whichever turbine is upstream), and whether the minute passes the upstream part of the scored-minute filter. `lead=` adds up to an hour of minutes before each period, for inputs lagged by the travel time between the turbines. `upstream_minute_df` does the same for any one period, and `minute_df_for_period` builds the minute table for any turbines over a period of any length. |
 | `layout` | `turbine_xy`: turbine positions in metres, true north up; `aligned_wind_direction_and_distance` for a pair. |
 | `zxtm` | `probe_points`: where the ZXTM values are measured, for any wake model to sample, and `probe_points_for_yaws` for many yaw directions (one per minute, say) in one frame; `los_magnitude`; the measured minute means. |
-| `truth` | `training_truth`: the measured values for a pair and period in the datapack, for `score_training`. `training_truth_10min`: the same at 10 minutes, for a downstream turbine with no 1 Hz power. |
+| `truth` | `training_truth`: the measured values for a pair and period in the datapack, for `score_training`. `training_truth_from_minutes`: the same from a minute table you have already loaded. `training_truth_10min`: the same at 10 minutes, for a downstream turbine with no 1 Hz power. |
 
 ```python
 from pathlib import Path
@@ -230,7 +290,15 @@ minutes = scoring_minute_df(fastlog_dirs=[Path("<scoring inputs>/turbine_fastlog
 ```
 
 The downstream turbine sees the flow the upstream turbine saw some tens of seconds earlier. To lag your inputs,
-pass `lead=pd.Timedelta(minutes=5)`, say; the `in_period` column then marks the submission minutes.
+pass `lead=pd.Timedelta(minutes=5)`, say; the `in_period` column then marks the submission minutes. The table
+stacks the ten periods one after another and `period_start` says which period a row belongs to, so shift or roll
+within a period, or the first minutes of one period take values from the end of the one before:
+
+```python
+minutes = scoring_minute_df(fastlog_dirs=[...], lead=pd.Timedelta(minutes=5))
+minutes["upstream_power_lag1_kW"] = minutes.groupby("period_start")["upstream_power_kW"].shift(1)
+minutes = minutes[minutes["in_period"]]  # the template's rows
+```
 
 `hot_open` keeps its files in three folders, by default under `~/temp/hill-of-towie-open-source-analysis/`. Set
 these environment variables, or put them in a `.env` file where you run from, to move them:
@@ -356,8 +424,20 @@ score_training(predictions, truth)
   of the scored-minute filter. Whether T08 operated normally is not known at that resolution, and there is no
   10-minute power score: power is scored per minute. T07 does not steer in the datapack period.
 - The period can be months long.
-- The truth has no toggle column. To score toggle-on and toggle-off minutes separately, split the truth by the
-  toggle state from `minute_data.make_minute_df` and score each part.
+- The truth has no toggle column. To score toggle-on and toggle-off minutes separately, load the minute table
+  once with the toggle tag and build the truth from it with `training_truth_from_minutes`, which does not read the
+  fastlog again (calling `training_truth` as well would, because the cache is keyed by the list of tags):
+
+  ```python
+  from hot_open.wake_model_challenge.truth import training_truth_from_minutes
+
+  pair = PAIRS_BY_NAME["T03->T07"]
+  minutes = pair_minute_df(minute_df_for_period(["T03", "T07"], free_stream_wtg="T03", ...,
+                                                extra_tags=[TOGGLE_COL], allow_missing_days=True), pair)
+  truth = training_truth_from_minutes(minutes, pair)
+  toggle_on = minutes["upstream_toggle_on"]
+  score_training(predictions[toggle_on], truth[toggle_on])
+  ```
 - It returns the terms only, not an overall score, because a training period does not have all four terms.
 - For a power-only model, leave out the LOS columns (or leave them empty): only the power terms are scored.
 - `training_truth` only builds truth for the datapack period.
@@ -378,6 +458,30 @@ score_training(predictions, truth)
   points should. Downstream turbines do not steer in their pairs' periods.
 - **Season.** The datapack fastlog covers January to April; the scoring periods are July to November, and several
   are at night.
+
+## The simplest submission: copy the upstream turbine
+
+[`copy_upstream_submission.py`](copy_upstream_submission.py) writes a valid submission with the installed package
+alone, no clone and no wake model. It says the downstream turbine makes what the upstream turbine makes, and that
+both ZXTM beams see the upstream turbine's nacelle wind speed. There is no wake in it, so it is a format check and
+a floor to beat. All of it:
+
+```python
+from pathlib import Path
+
+from hot_open.wake_model_challenge.minute_data import scoring_minute_df
+from hot_open.wake_model_challenge.scoring import submission_template, write_submission
+
+minutes = scoring_minute_df(fastlog_dirs=[Path("<scoring inputs>/turbine_fastlog/Filestore")])
+submission = submission_template()  # same rows, in the same order, as minutes
+submission["downstream_power_kW"] = minutes["upstream_power_kW"].fillna(0.0)
+submission["zxtm_126m_left_los_ms"] = minutes["ws_raw"].fillna(0.0)
+submission["zxtm_126m_right_los_ms"] = minutes["ws_raw"].fillna(0.0)
+write_submission(submission, Path("submission.csv"))  # validates, then writes
+```
+
+A minute with no upstream data is never scored, so any finite value will do there. The first run takes a minute or
+two to read the scoring-day inputs.
 
 ## Worked example: FLORIS
 

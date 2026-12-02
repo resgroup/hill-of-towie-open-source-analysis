@@ -4,6 +4,7 @@
 predictions against: the pair, the upstream turbine's consensus wind direction, nacelle wind speed and power, both
 turbines' normal-operation flags, the downstream turbine's power and, for the LiDAR pair, the ZXTM Left and Right
 LOS minute means at ``LOS_RANGE_M`` and hub height. ``scoring.score_training`` scores predictions against it.
+``training_truth_from_minutes`` builds the same frame from a minute table that is already loaded.
 
 ``training_truth_10min`` is for a pair whose downstream turbine has no 1 Hz power in the datapack: it gives the
 downstream turbine's 10-minute SCADA power beside 10-minute means of the upstream turbine's minute values.
@@ -59,17 +60,22 @@ def _truth_for_period(  # noqa: PLR0913
     allow_missing_data: bool = False,
 ) -> pd.DataFrame:
     wtgs = [pair.upstream, pair.downstream]
-    minute_df = pair_minute_df(
-        minute_df_for_period(
-            wtgs,
-            free_stream_wtg=pair.upstream,
-            start=start,
-            end_excl=end_excl,
-            fastlog_dirs=fastlog_dirs,
-            allow_missing_days=allow_missing_data,
-        ),
-        pair,
+    minute_df = minute_df_for_period(
+        wtgs,
+        free_stream_wtg=pair.upstream,
+        start=start,
+        end_excl=end_excl,
+        fastlog_dirs=fastlog_dirs,
+        allow_missing_days=allow_missing_data,
     )
+    return _truth_from_minutes(minute_df, pair, lidar_dir=lidar_dir, allow_missing_data=allow_missing_data)
+
+
+def _truth_from_minutes(
+    minute_df: pd.DataFrame, pair: TurbinePair, *, lidar_dir: Path | None, allow_missing_data: bool
+) -> pd.DataFrame:
+    minute_df = pair_minute_df(minute_df, pair)
+    start, end_excl = minute_df.index.min(), minute_df.index.max() + pd.Timedelta(minutes=1)
     truth = pd.DataFrame(
         {
             UPSTREAM_WD_COL: minute_df["wd"],
@@ -84,7 +90,9 @@ def _truth_for_period(  # noqa: PLR0913
     )
     truth[PAIR_COL] = pair.name
     if pair.lidar:
-        for block_start, block_end_excl in day_blocks(start, end_excl):
+        blocks = day_blocks(start, end_excl)
+        for i, (block_start, block_end_excl) in enumerate(blocks, start=1):
+            logger.info("ZXTM minute means: block %d of %d, from %s", i, len(blocks), block_start)
             try:
                 los = load_zxtm_minute_df(start_dt=block_start, end_dt_excl=block_end_excl, lidar_dir=lidar_dir)
             except NoZxtmDataError:
@@ -139,6 +147,32 @@ def training_truth(
         lidar_dir=lidar_dir,
         allow_missing_data=True,
     )
+
+
+def training_truth_from_minutes(
+    minute_df: pd.DataFrame, pair: TurbinePair, *, lidar_dir: Path | None = None
+) -> pd.DataFrame:
+    """Return the measured values for ``pair`` from a minute table you already have, without loading fastlog again.
+
+    ``minute_df`` is from ``minute_data.minute_df_for_period`` for both turbines of ``pair`` with the upstream
+    turbine as ``free_stream_wtg``, renamed by ``pair_minute_df`` or not; extra columns such as the toggle ones
+    are ignored. The result is what ``training_truth`` gives for the same minutes, so a table loaded once with the
+    toggle tag serves for the features, the toggle split and the truth. Only the ZXTM is loaded, for the LiDAR
+    pair, from ``lidar_dir`` as in ``training_truth``. The rows are kept as they are, and they must lie in the
+    public datapack: ``ValueError`` is raised if the last one is after ``PUBLIC_DATA_END_EXCL``.
+    """
+    if len(minute_df) == 0:
+        msg = "minute_df has no rows"
+        raise ValueError(msg)
+    index = pd.DatetimeIndex(minute_df.index)
+    _check_public_period(index.min(), index.max() + pd.Timedelta(minutes=1))
+    minute_df = pair_minute_df(minute_df.set_axis(index.tz_convert("UTC").rename(TIMESTAMP_COL)), pair)
+    needed = ["wd", "ws_raw", UPSTREAM_POWER_COL, UPSTREAM_NORMAL_COL, DOWNSTREAM_NORMAL_COL, DOWNSTREAM_POWER_COL]
+    missing = [col for col in needed if col not in minute_df.columns]
+    if missing:
+        msg = f"minute_df is missing columns {missing}; build it for both turbines of {pair.name}"
+        raise ValueError(msg)
+    return _truth_from_minutes(minute_df, pair, lidar_dir=lidar_dir, allow_missing_data=True)
 
 
 def training_truth_10min(

@@ -34,6 +34,7 @@ from hot_open.wake_model_challenge.zxtm import (
 )
 from scripts.logger import setup_logger
 from scripts.wake_model_challenge_2026.hot_floris import (
+    FLORIS_TI_RANGE,
     FREE_STREAM_COLS,
     PREDICTION_WTG,
     STEERING_WTG,
@@ -153,7 +154,7 @@ def plot_flow_snapshots(
             wind_data=TimeSeries(
                 wind_directions=np.array([row["wd"]]),
                 wind_speeds=np.array([k * row["ws_raw"]]),
-                turbulence_intensities=np.array([row["ti"]]),
+                turbulence_intensities=np.clip([row["ti"]], *FLORIS_TI_RANGE),
             ),
             yaw_angles=yaw,
         )

@@ -11,6 +11,7 @@ from hot_open.wake_model_challenge.minute_data import (
     MAX_LEAD,
     MIN_ACT_LIMIT_HEADROOM_KW,
     MINUTE_TAGS,
+    PERIOD_START_COL,
     POWER_COL,
     POWER_FFILL_LIMIT_S,
     POWER_RED_COL,
@@ -343,6 +344,10 @@ def test_scoring_minute_df_lead_adds_minutes_before_each_period(monkeypatch: pyt
     assert minute_df.index[minute_df[IN_PERIOD_COL]].equals(submission_timestamps())
     assert (~minute_df[IN_PERIOD_COL]).sum() == 5 * len(SCORING_PERIODS)
     assert minute_df.index[0] == SCORING_PERIODS[0][0] - lead
+    period_starts = [start for start, _, _ in SCORING_PERIODS]
+    assert minute_df[PERIOD_START_COL].drop_duplicates().tolist() == period_starts
+    first_rows = minute_df.groupby(PERIOD_START_COL)[UPSTREAM_POWER_COL].shift(1).isna()
+    assert minute_df.index[first_rows].tolist() == [start - lead for start in period_starts]
     with pytest.raises(ValueError, match="lead must be"):
         scoring_minute_df(fastlog_dirs=[Path()], lead=MAX_LEAD + pd.Timedelta(minutes=1))
     with pytest.raises(ValueError, match="whole number of minutes"):

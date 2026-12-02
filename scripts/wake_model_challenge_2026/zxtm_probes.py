@@ -16,7 +16,7 @@ import pandas as pd
 from floris import FlorisModel, TimeSeries
 
 from hot_open.wake_model_challenge.zxtm import los_magnitude, probe_points
-from scripts.wake_model_challenge_2026.hot_floris import PREDICTION_WTG
+from scripts.wake_model_challenge_2026.hot_floris import FLORIS_TI_RANGE, PREDICTION_WTG
 
 
 def modelled_los_minutes(
@@ -42,7 +42,7 @@ def modelled_los_minutes(
             wind_data=TimeSeries(
                 wind_directions=np.array([row["wd"]]),
                 wind_speeds=np.array([k * max(row["ws_raw"], 0.0)]),
-                turbulence_intensities=np.array([row["ti"]]),
+                turbulence_intensities=np.clip([row["ti"]], *FLORIS_TI_RANGE),
             ),
             yaw_angles=yaw[i : i + 1],
         )

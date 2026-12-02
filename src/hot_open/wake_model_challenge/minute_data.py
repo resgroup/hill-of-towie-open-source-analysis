@@ -408,12 +408,12 @@ def scoring_minute_df(*, fastlog_dirs: Sequence[Path], lead: pd.Timedelta = NO_L
     """Return ``upstream_minute_df`` for every scoring period, one row per submission minute in template order.
 
     ``fastlog_dirs`` holds the scoring-day inputs. Every row has the upstream turbine's values in the same columns,
-    whichever turbine that is; ``PAIR_COL`` says which pair. ``lead``, up to ``MAX_LEAD``, adds that many minutes
-    before each period, for inputs lagged by the travel time to the downstream turbine; ``IN_PERIOD_COL`` marks
-    the submission minutes, and selecting them gives the template's rows.
+    whichever turbine that is; ``PAIR_COL`` says which pair. ``lead``, a whole number of minutes up to
+    ``MAX_LEAD``, adds that many minutes before each period, for inputs lagged by the travel time to the downstream
+    turbine; ``IN_PERIOD_COL`` marks the submission minutes, and selecting them gives the template's rows.
     """
-    if not NO_LEAD <= lead <= MAX_LEAD:
-        msg = f"lead must be between 0 and {MAX_LEAD}, got {lead}"
+    if not NO_LEAD <= lead <= MAX_LEAD or lead % pd.Timedelta(minutes=1):
+        msg = f"lead must be a whole number of minutes between 0 and {MAX_LEAD}, got {lead}"
         raise ValueError(msg)
     parts = []
     for start, end_excl, name in SCORING_PERIODS:

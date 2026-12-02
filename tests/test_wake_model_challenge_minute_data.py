@@ -345,6 +345,8 @@ def test_scoring_minute_df_lead_adds_minutes_before_each_period(monkeypatch: pyt
     assert minute_df.index[0] == SCORING_PERIODS[0][0] - lead
     with pytest.raises(ValueError, match="lead must be"):
         scoring_minute_df(fastlog_dirs=[Path()], lead=MAX_LEAD + pd.Timedelta(minutes=1))
+    with pytest.raises(ValueError, match="whole number of minutes"):
+        scoring_minute_df(fastlog_dirs=[Path()], lead=pd.Timedelta(seconds=30))
 
 
 def test_make_minute_df_normal_flag_is_the_scorers() -> None:

@@ -48,7 +48,6 @@ YAW_POS_COL = "computed_driver_pre_processed_yaw_direction_true_degrees"
 RATED_POWER_KW = 2300.0
 SECONDS_PER_MINUTE = 60
 SERIAL_OFFSET = 2304509
-TI_CLIP = (0.03, 0.25)
 TI_WINDOW = pd.Timedelta(minutes=10)
 TI_MIN_SAMPLE_FRACTION = 0.9
 MAX_WD_GAP = pd.Timedelta(minutes=10)
@@ -59,6 +58,7 @@ MIN_ACT_LIMIT_HEADROOM_KW = 50.0
 POWER_FFILL_LIMIT_S = 5
 UPSTREAM_SCORED_COL = "upstream_scored"
 IN_PERIOD_COL = "in_period"
+PERIOD_START_COL = "period_start"
 UPSTREAM_YAW_MISALIGNMENT_COL = "upstream_yaw_misalignment_deg"
 UPSTREAM_YAW_POSITION_COL = "upstream_yaw_position_deg"
 _ROLE_COLS = {
@@ -172,7 +172,7 @@ def make_minute_df(fl_df: pd.DataFrame, *, free_stream_wtg: str, wtgs: Sequence[
     )
     minute_midpoints = pd.DatetimeIndex(minute_df.index) + one_min / 2
     ti = rolling_turbulence_intensity(fs[WS_COL], at=minute_midpoints)
-    minute_df["ti"] = ti.clip(*TI_CLIP).to_numpy()
+    minute_df["ti"] = ti.to_numpy()
     for wtg in wtgs:
         d = pd.DataFrame(fl_df[wtg])
         smoothed_wd = rolling_circular_mean_degrees(d[WD_COL], window=MISALIGNMENT_WD_WINDOW)
@@ -333,11 +333,14 @@ def minute_df_for_period(  # noqa: PLR0913
 
     The fastlog is loaded with ``load_period_fl_df`` in blocks of ``MAX_LOAD_DAYS`` days, so a period of months
     fits in memory and gives the same rows as a short one. ``fastlog_dirs`` defaults to the configured filestore.
-    The toggle columns need the toggle tag in ``extra_tags``. A turbine with no power on one of the days raises
-    ``ValueError`` unless ``allow_missing_days``, which leaves that turbine's values NaN there.
+    The toggle columns need the toggle tag in ``extra_tags``; any other extra tag is loaded but makes no column.
+    A turbine with no power on one of the days raises ``ValueError`` unless ``allow_missing_days``, which leaves
+    that turbine's values NaN there. Progress is logged at INFO level, one line per block.
     """
     parts = []
-    for block_start, block_end_excl in day_blocks(start, end_excl):
+    blocks = day_blocks(start, end_excl)
+    for i, (block_start, block_end_excl) in enumerate(blocks, start=1):
+        logger.info("minute data for %s: block %d of %d, from %s", ", ".join(wtgs), i, len(blocks), block_start)
         fl_df = load_period_fl_df(
             wtgs,
             start=block_start,
@@ -408,9 +411,11 @@ def scoring_minute_df(*, fastlog_dirs: Sequence[Path], lead: pd.Timedelta = NO_L
     """Return ``upstream_minute_df`` for every scoring period, one row per submission minute in template order.
 
     ``fastlog_dirs`` holds the scoring-day inputs. Every row has the upstream turbine's values in the same columns,
-    whichever turbine that is; ``PAIR_COL`` says which pair. ``lead``, a whole number of minutes up to
-    ``MAX_LEAD``, adds that many minutes before each period, for inputs lagged by the travel time to the downstream
-    turbine; ``IN_PERIOD_COL`` marks the submission minutes, and selecting them gives the template's rows.
+    whichever turbine that is; ``PAIR_COL`` says which pair and ``PERIOD_START_COL`` which scoring period, by its
+    start. ``lead``, a ``pd.Timedelta`` of whole minutes up to ``MAX_LEAD``, adds that many minutes before each
+    period, for inputs lagged by the travel time to the downstream turbine; ``IN_PERIOD_COL`` marks the submission
+    minutes, and selecting them gives the template's rows. The periods are stacked one after another, so group by
+    ``PERIOD_START_COL`` before shifting or rolling, or the first rows of a period take values from the one before.
     """
     if not NO_LEAD <= lead <= MAX_LEAD or lead % pd.Timedelta(minutes=1):
         msg = f"lead must be a whole number of minutes between 0 and {MAX_LEAD}, got {lead}"
@@ -419,5 +424,6 @@ def scoring_minute_df(*, fastlog_dirs: Sequence[Path], lead: pd.Timedelta = NO_L
     for start, end_excl, name in SCORING_PERIODS:
         part = upstream_minute_df(PAIRS_BY_NAME[name], start=start - lead, end_excl=end_excl, fastlog_dirs=fastlog_dirs)
         part[IN_PERIOD_COL] = part.index >= start
+        part[PERIOD_START_COL] = start
         parts.append(part)
     return pd.concat(parts)

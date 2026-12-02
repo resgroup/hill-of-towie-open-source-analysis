@@ -101,7 +101,6 @@ def test_filter_minutes_applies_each_selection_criterion() -> None:
 
     expected_minutes = [0, 6, 8]
     assert list(kept.index) == [second_in(m, 0) for m in expected_minutes]
-    assert kept["ti"].between(0.03, 0.25).all()
 
 
 def test_filter_minutes_raises_with_counts_when_nothing_survives() -> None:

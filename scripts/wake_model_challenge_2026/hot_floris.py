@@ -59,6 +59,7 @@ WINDOW_END_EXCL = pd.Timestamp("2026-02-20 04:20", tz="UTC")
 STEERING_SECTOR_DEG = (192.0, 224.0)
 WIND_SHEAR = 0.12
 K_BOUNDS = (0.7, 1.3)
+FLORIS_TI_RANGE = (0.03, 0.30)  # the measured TI is clipped to this before it goes to FLORIS
 
 
 def load_hot_floris_model(metadata_df: pd.DataFrame) -> tuple[FlorisModel, list[str]]:
@@ -129,7 +130,7 @@ def run_floris_minutes(
         turbine_names=turbine_names,
         wind_speeds=k * df["ws_raw"].clip(lower=0),
         wind_directions=df["wd"],
-        turbulence_intensities=df["ti"],
+        turbulence_intensities=df["ti"].clip(*FLORIS_TI_RANGE),
         yaw_angles=yaw_angles,
         index=df.index,
     )

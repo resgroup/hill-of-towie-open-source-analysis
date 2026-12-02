@@ -6,7 +6,14 @@ import pytest
 
 from hot_open.wake_model_challenge import minute_data
 from hot_open.wake_model_challenge import truth as truth_module
-from hot_open.wake_model_challenge.minute_data import POWER_COL, POWER_RED_COL, WD_COL
+from hot_open.wake_model_challenge.minute_data import (
+    POWER_COL,
+    POWER_RED_COL,
+    TOGGLE_COL,
+    WD_COL,
+    minute_df_for_period,
+    pair_minute_df,
+)
 from hot_open.wake_model_challenge.scoring import (
     DOWNSTREAM_NORMAL_COL,
     DOWNSTREAM_POWER_COL,
@@ -27,6 +34,7 @@ from hot_open.wake_model_challenge.truth import (
     UPSTREAM_SCORED_MINUTES_COL,
     training_truth,
     training_truth_10min,
+    training_truth_from_minutes,
 )
 from hot_open.wake_model_challenge.zxtm import HUB_HEIGHT_M, LOS_RANGE_M, SEGMENT_LEVELS, NoZxtmDataError
 from tests.synthetic_fastlog import PAD, one_hz_fl_df
@@ -259,3 +267,43 @@ def test_training_truth_does_not_hide_a_bad_zxtm_file(tmp_path: Path, monkeypatc
         training_truth(
             PAIRS_BY_NAME["T03->T07"], start=START, end_excl=END_EXCL, fastlog_dirs=[tmp_path], lidar_dir=tmp_path
         )
+
+
+@pytest.mark.parametrize("rename", [True, False])
+def test_training_truth_from_minutes_matches_training_truth_without_loading_fastlog_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, rename: bool
+) -> None:
+    """A minute table loaded once with the toggle must give the same truth, so nobody has to load the fastlog twice."""
+    pair = PAIRS_BY_NAME["T03->T07"]
+    fl_df = _patch_loaders(monkeypatch, wtgs=["T03", "T07"])
+    fl_df[("T03", TOGGLE_COL)] = 1.0
+    fl_df.loc[START + pd.Timedelta(minutes=2, seconds=30), ("T07", POWER_RED_COL)] = 1.0
+    expected = training_truth(pair, start=START, end_excl=END_EXCL, fastlog_dirs=[tmp_path], lidar_dir=tmp_path)
+    minutes = minute_df_for_period(
+        ["T03", "T07"], free_stream_wtg="T03", start=START, end_excl=END_EXCL, fastlog_dirs=[tmp_path]
+    )
+    if rename:
+        minutes = pair_minute_df(minutes, pair)
+
+    def no_fastlog(*_: object, **__: object) -> pd.DataFrame:
+        msg = "the fastlog must not be loaded again"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(minute_data, "load_period_fl_df", no_fastlog)
+
+    truth = training_truth_from_minutes(minutes, pair, lidar_dir=tmp_path)
+
+    pd.testing.assert_frame_equal(truth, expected)
+
+
+def test_training_truth_from_minutes_refuses_minutes_after_the_public_datapack_and_missing_columns() -> None:
+    """The public truth builders must not build truth for scoring days, whatever table they are handed."""
+    pair = PAIRS_BY_NAME["T03->T07"]
+    late = pd.DataFrame(index=pd.date_range("2026-09-01 02:00", periods=3, freq="1min", tz="UTC"))
+    with pytest.raises(ValueError, match="only built for the public datapack"):
+        training_truth_from_minutes(late, pair)
+    upstream_only = pd.DataFrame({"wd": 209.0, "ws_raw": 8.0}, index=pd.date_range(START, periods=3, freq="1min"))
+    with pytest.raises(ValueError, match="missing columns"):
+        training_truth_from_minutes(upstream_only, pair)
+    with pytest.raises(ValueError, match="no rows"):
+        training_truth_from_minutes(upstream_only.iloc[:0], pair)

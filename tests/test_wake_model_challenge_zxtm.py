@@ -140,7 +140,7 @@ def test_probe_points_for_yaws_matches_probe_points_one_yaw_at_a_time() -> None:
     assert points.index.names == ["timestamp_utc", "range_m", "segment_height_m", "side"]
     for (timestamp, yaw), wd in zip(yaws.items(), wds, strict=True):
         single = probe_points(rotor_x=10.0, rotor_y=20.0, yaw_pos_deg=yaw)
-        pd.testing.assert_frame_equal(points.loc[timestamp], single)
+        pd.testing.assert_frame_equal(pd.DataFrame(points.xs(timestamp, level="timestamp_utc")), single)
         np.testing.assert_allclose(
             los[points.index.get_level_values(0) == timestamp], los_magnitude(u=8.0, wd_deg=wd, points=single)
         )

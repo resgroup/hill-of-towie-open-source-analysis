@@ -331,18 +331,20 @@ def score_training(predictions: pd.DataFrame, truth: pd.DataFrame) -> dict[str, 
 
     ``truth`` has the ``TRUTH_COLS`` indexed by minute start, e.g. from ``truth.training_truth``, and may hold
     several pairs and periods. ``predictions`` has the ``VALUE_COLS`` on the same minutes; the LOS columns are only
-    read in LiDAR pairs' minutes. Both indexes are compared in UTC, and a naive index is taken to be UTC. The terms
-    are computed exactly as in ``score_submission``, for the upstream turbines that have scored minutes and the
-    LiDAR term if a block is scored. There is no overall score, because not every term need be present.
-    ``ValueError`` is raised if a timestamp is duplicated, a scored minute has a missing or non-finite prediction
-    or a negative LOS speed, or no minute is scored.
+    read in LiDAR pairs' minutes, and with no LOS predictions at all (columns absent or entirely empty) only the
+    power terms are scored. Both indexes are compared in UTC, and a naive index is taken to be UTC. The terms are
+    computed exactly as in ``score_submission``, for the upstream turbines that have scored minutes and the LiDAR
+    term if a block is scored. There is no overall score, because not every term need be present. ``ValueError`` is
+    raised if a timestamp is duplicated, a scored minute has a missing or non-finite prediction or a negative LOS
+    speed, or no minute is scored.
     """
-    missing_cols = [col for col in VALUE_COLS if col not in predictions.columns]
-    if missing_cols:
-        msg = f"predictions are missing columns {missing_cols}"
+    if DOWNSTREAM_POWER_COL not in predictions.columns:
+        msg = f"predictions are missing the {DOWNSTREAM_POWER_COL} column"
         raise ValueError(msg)
-    predictions = _utc_index(predictions)
+    predictions = _utc_index(predictions.reindex(columns=list(VALUE_COLS)))
     truth = _utc_index(truth)
+    if predictions[list(LOS_COLS)].isna().all(axis=None):
+        truth = truth.assign(**dict.fromkeys(LOS_COLS, np.nan))
     for name, frame in (("predictions", predictions), ("truth", truth)):
         if frame.index.has_duplicates:
             msg = f"{name} have duplicated timestamps, e.g. {frame.index[frame.index.duplicated()][0]}"

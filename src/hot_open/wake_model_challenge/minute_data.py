@@ -56,6 +56,9 @@ HEADROOM_NORMAL_WTGS = frozenset({"T11"})
 MIN_ACT_LIMIT_HEADROOM_KW = 50.0
 POWER_FFILL_LIMIT_S = 5
 UPSTREAM_SCORED_COL = "upstream_scored"
+IN_PERIOD_COL = "in_period"
+NO_LEAD = pd.Timedelta(0)
+MAX_LEAD = pd.Timedelta(hours=1)
 MINUTE_TAGS = (POWER_COL, WS_COL, ACT_LIMIT_COL, POWER_RED_COL, WD_COL, YAW_POS_COL)
 MAX_LOAD_DAYS = 7
 
@@ -191,11 +194,15 @@ def normal_minutes(wtg_fl_df: pd.DataFrame, *, wtg: str) -> pd.Series:
     return normal.resample(pd.Timedelta(minutes=1)).sum() == SECONDS_PER_MINUTE
 
 
+def _has_day(wtg: str, *, day: pd.Timestamp, fastlog_dir: Path) -> bool:
+    return (fastlog_dir / "FL" / "HOT" / str(int(wtg[1:]) + SERIAL_OFFSET) / f"{day:%Y-%m-%d}").is_dir()
+
+
 def fastlog_dir_for(wtg: str, *, day: pd.Timestamp, fastlog_dirs: Sequence[Path]) -> Path:
     """Return the first of ``fastlog_dirs`` holding ``FL/HOT/<serial>/<date>/`` for ``wtg`` on ``day``."""
     serial = int(wtg[1:]) + SERIAL_OFFSET
     for fastlog_dir in fastlog_dirs:
-        if (fastlog_dir / "FL" / "HOT" / str(serial) / f"{day:%Y-%m-%d}").is_dir():
+        if _has_day(wtg, day=day, fastlog_dir=fastlog_dir):
             return fastlog_dir
     msg = f"no fastlog for {wtg} ({serial}) on {day:%Y-%m-%d} in {list(fastlog_dirs)}"
     raise FileNotFoundError(msg)
@@ -237,6 +244,7 @@ def load_period_fl_df(  # noqa: PLR0913
 
     It starts at the midnight before ``start``, where the loader has a value for the status tags that are logged
     on change, and runs ``TI_WINDOW`` past ``end_excl`` so the smoothing at the period edges sees data either side.
+    A ``start`` within ``TI_WINDOW`` of midnight reaches into the previous day, if a turbine has a folder for it.
     ``ActLimit_Power`` and ``PowerRed_PowerRed`` are forward-filled without limit and power up to
     ``POWER_FFILL_LIMIT_S``. ``fastlog_dirs`` defaults to the configured filestore, and each turbine is read from
     the first of them that has its folder for the start day. Only the ``MINUTE_TAGS``, which are what
@@ -249,23 +257,24 @@ def load_period_fl_df(  # noqa: PLR0913
         fastlog_dirs = [get_filestore_dir()]
     load_start, load_end_excl = (start - TI_WINDOW).floor("D"), end_excl + TI_WINDOW
     days = pd.date_range(start.floor("D"), end_excl, freq="D", inclusive="left")
-    fl_df = pd.concat(
-        [
+    parts = []
+    for wtg in wtgs:
+        data_dir = (
+            _lenient_fastlog_dir(wtg, days=days, fastlog_dirs=fastlog_dirs)
+            if allow_missing_days
+            else fastlog_dir_for(wtg, day=start, fastlog_dirs=fastlog_dirs)
+        )
+        wtg_load_start = load_start if _has_day(wtg, day=load_start, fastlog_dir=data_dir) else start.floor("D")
+        parts.append(
             load_hot_fl_data(
-                data_dir=(
-                    _lenient_fastlog_dir(wtg, days=days, fastlog_dirs=fastlog_dirs)
-                    if allow_missing_days
-                    else fastlog_dir_for(wtg, day=start, fastlog_dirs=fastlog_dirs)
-                ),
+                data_dir=data_dir,
                 wtg_numbers=[int(wtg[1:])],
-                start_dt=load_start,
+                start_dt=wtg_load_start,
                 end_dt_excl=load_end_excl,
                 tags=[*MINUTE_TAGS, *extra_tags],
             )
-            for wtg in wtgs
-        ],
-        axis=1,
-    )
+        )
+    fl_df = pd.concat(parts, axis=1)
     if allow_missing_days:
         fl_df = _on_one_second_grid(fl_df, wtgs=wtgs, start=load_start, end_excl=load_end_excl)
     missing = days_without_power(fl_df, wtgs=wtgs, start_dt=start, end_dt_excl=end_excl)
@@ -365,14 +374,20 @@ def upstream_minute_df(
     return minute_df
 
 
-def scoring_minute_df(*, fastlog_dirs: Sequence[Path]) -> pd.DataFrame:
+def scoring_minute_df(*, fastlog_dirs: Sequence[Path], lead: pd.Timedelta = NO_LEAD) -> pd.DataFrame:
     """Return ``upstream_minute_df`` for every scoring period, one row per submission minute in template order.
 
     ``fastlog_dirs`` holds the scoring-day inputs. The per-turbine columns are named after each period's upstream
-    turbine, so they are NaN in the other turbines' periods.
+    turbine, so they are NaN in the other turbines' periods. ``lead``, up to ``MAX_LEAD``, adds that many minutes
+    before each period, for inputs lagged by the travel time to the downstream turbine; ``IN_PERIOD_COL`` marks
+    the submission minutes, and selecting them gives the template's rows.
     """
-    parts = [
-        upstream_minute_df(PAIRS_BY_NAME[name], start=start, end_excl=end_excl, fastlog_dirs=fastlog_dirs)
-        for start, end_excl, name in SCORING_PERIODS
-    ]
+    if not NO_LEAD <= lead <= MAX_LEAD:
+        msg = f"lead must be between 0 and {MAX_LEAD}, got {lead}"
+        raise ValueError(msg)
+    parts = []
+    for start, end_excl, name in SCORING_PERIODS:
+        part = upstream_minute_df(PAIRS_BY_NAME[name], start=start - lead, end_excl=end_excl, fastlog_dirs=fastlog_dirs)
+        part[IN_PERIOD_COL] = part.index >= start
+        parts.append(part)
     return pd.concat(parts)

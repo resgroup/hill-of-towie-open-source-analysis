@@ -80,7 +80,8 @@ The station number is the turbine number plus 2304509.
   `PowerRed_PowerRed`), for the same reason at the other end of the day.
 - **The other three DY tags are not included, and the control in the scoring periods is not stated.** The
   toggle, the wake steering offset and the yaw target are left out: the wake does not feel a command, only where
-  the nacelle points. Wake steering may or may not be on, and if it is on it may be calibrated differently from the open data.
+  the nacelle points. Wake steering by the upstream turbine may or may not be on, and if it is on it may be
+  calibrated differently from the open data. The downstream turbine does not steer in its pair's scoring periods.
 
 You get no data from the downstream turbine, from any other turbine or from either LiDAR for the scoring days.
 The 10-minute SCADA in the datapack also ends before them.
@@ -175,8 +176,9 @@ so pass them the negative of it.
 
 The ZXTM is a continuous-wave LiDAR on T07's nacelle. It scans a cone of 15° half-angle around T07's rotor axis
 and turns with the nacelle, so where it looks depends on T07's yaw direction, which you do not have on scoring
-days. T07's yaw direction will not be released for the scoring days, so you have to assume where the ZXTM points;
-the example assumes T07 faces T03's wind direction. Geometry, as confirmed by ZX Lidars and coded in
+days. T07's yaw direction will not be released for the scoring days, so you have to assume where the ZXTM points.
+T07 does not steer in the T03 → T07 periods, so it follows the wind with its normal yaw control; the example
+assumes T07 faces T03's wind direction. Geometry, as confirmed by ZX Lidars and coded in
 `hot_open.wake_model_challenge.zxtm`:
 
 - The cone axis is horizontal (the instrument corrects for tilt and roll) and starts at the optical head, 3.2 m
@@ -207,9 +209,9 @@ this repository:
 | Module | What it gives you |
 |---|---|
 | `scoring` | The pairs, periods and filter constants; `submission_template`, `write_submission`, `read_submission`; `score_training`. |
-| `minute_data` | `scoring_minute_df`: one row per submission minute from the scoring-day inputs, with the free-stream inputs, the upstream turbine's power and yaw misalignment, and whether the minute passes the upstream part of the scored-minute filter. `upstream_minute_df` does the same for any one period, and `minute_df_for_period` builds the minute table for any turbines over a period of any length. |
+| `minute_data` | `scoring_minute_df`: one row per submission minute from the scoring-day inputs, with the free-stream inputs, the upstream turbine's power and yaw misalignment, and whether the minute passes the upstream part of the scored-minute filter. `lead=` adds up to an hour of minutes before each period, for inputs lagged by the travel time between the turbines. `upstream_minute_df` does the same for any one period, and `minute_df_for_period` builds the minute table for any turbines over a period of any length. |
 | `layout` | `turbine_xy`: turbine positions in metres, true north up; `aligned_wind_direction_and_distance` for a pair. |
-| `zxtm` | `probe_points`: where the ZXTM values are measured, for any wake model to sample; `los_magnitude`; the measured minute means. |
+| `zxtm` | `probe_points`: where the ZXTM values are measured, for any wake model to sample, and `probe_points_for_yaws` for many yaw directions (one per minute, say) in one frame; `los_magnitude`; the measured minute means. |
 | `truth` | `training_truth`: the measured values for a pair and period in the datapack, for `score_training`. `training_truth_10min`: the same at 10 minutes, for a downstream turbine with no 1 Hz power. |
 
 ```python
@@ -218,6 +220,9 @@ from hot_open.wake_model_challenge.minute_data import scoring_minute_df
 
 minutes = scoring_minute_df(fastlog_dirs=[Path("<scoring inputs>/turbine_fastlog/Filestore")])
 ```
+
+The downstream turbine sees the flow the upstream turbine saw some tens of seconds earlier. To lag your inputs,
+pass `lead=pd.Timedelta(minutes=5)`, say; the `in_period` column then marks the submission minutes.
 
 `hot_open` keeps its files in three folders, by default under `~/temp/hill-of-towie-open-source-analysis/`. Set
 these environment variables, or put them in a `.env` file where you run from, to move them:
@@ -294,10 +299,11 @@ availability you cannot, so the set of scored minutes is not published.
   upstream power.
 - **L−R error**, for each 10-minute block (from :00, :10, …) with at least 5 LiDAR-scored minutes. Your L and R
   predictions are each averaged over the block's LiDAR-scored minutes, and so are the measured L and R. From each
-  pair of means, **L−R** = 100 × (L − R) / ((L + R) / 2), the left-right difference in percent; the L−R error is
-  the difference between yours and the measured one, in percentage points. Only this asymmetry is scored, not
-  the level of the LOS speeds: it is what moves when the wake moves sideways. It is scored on blocks rather than
-  minutes because a measured LOS minute mean is only two short looks at the wake (see
+  pair of means, **L−R** = 100 × (|L| − |R|) / ((|L| + |R|) / 2), the left-right difference in percent (LOS
+  speeds are magnitudes, so |L| is just L); the L−R error is the difference between yours and the measured one,
+  in percentage points. Only this asymmetry is scored, not the level of the LOS speeds: it is what moves when the
+  wake moves sideways. It is scored on blocks rather than minutes because a measured LOS minute mean is only about
+  two short looks at the wake (see
   [The ZXTM LiDAR on T07](#the-zxtm-lidar-on-t07)), so a minute's L−R is too noisy to score on its own. You still
   predict every minute, and only the block's LiDAR-scored minutes go into its means.
 
@@ -345,6 +351,7 @@ score_training(predictions, truth)
 - The truth has no toggle column. To score toggle-on and toggle-off minutes separately, split the truth by the
   toggle state from `minute_data.make_minute_df` and score each part.
 - It returns the terms only, not an overall score, because a training period does not have all four terms.
+- For a power-only model, leave out the LOS columns (or leave them empty): only the power terms are scored.
 - `training_truth` only builds truth for the datapack period.
 
 ## Things to know about the data
@@ -357,9 +364,10 @@ score_training(predictions, truth)
 - **Wake centre against bearing.** Where the data put the centre of a wake, in the upstream turbine's consensus
   direction, can be a few degrees from the bearing between the two turbines. Northing errors and the flow turning
   over the terrain both contribute, so check it in the datapack rather than trusting the geometry.
-- **Control may differ from the datapack.** Steering may or may not be on in a scoring period, and its
-  calibration may differ from the open data, so a model that only reproduces the datapack's toggle-on behaviour
-  may not carry over. A model of how the wake responds to where the upstream turbine's nacelle points should.
+- **Control may differ from the datapack.** The upstream turbine's steering may or may not be on in a scoring
+  period, and its calibration may differ from the open data, so a model that only reproduces the datapack's
+  toggle-on behaviour may not carry over. A model of how the wake responds to where the upstream turbine's nacelle
+  points should. Downstream turbines do not steer in their pairs' periods.
 - **Season.** The datapack fastlog covers January to April; the scoring periods are July to November, and several
   are at night.
 

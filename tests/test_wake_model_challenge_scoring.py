@@ -1,3 +1,4 @@
+from datetime import timedelta, timezone
 from pathlib import Path
 
 import numpy as np
@@ -44,6 +45,8 @@ from hot_open.wake_model_challenge.scoring import (
 
 N_MINUTES = 3450
 LIDAR_PAIR = "T03->T07"
+BST = timezone(timedelta(hours=1))
+NEPAL = timezone(timedelta(hours=5, minutes=45))
 
 
 def _truth() -> pd.DataFrame:
@@ -603,8 +606,31 @@ def test_write_submission_writes_a_file_the_scorer_reads(tmp_path: Path) -> None
     assert read_submission(path)[DOWNSTREAM_POWER_COL].eq(500.0).all()
 
 
-@pytest.mark.parametrize("tz", [None, "Europe/London", "Asia/Kathmandu"])
-def test_score_training_compares_minutes_and_blocks_in_utc(tz: str | None) -> None:
+@pytest.mark.parametrize("drop_los", [True, False])
+def test_score_training_scores_power_alone_without_los_predictions(*, drop_los: bool) -> None:
+    """A power-only model needs no dummy LOS values: absent or all-empty LOS columns just drop the L-R term."""
+    truth = _training_truth()
+    predictions = _training_predictions(truth)
+    if drop_los:
+        predictions = predictions.drop(columns=list(LOS_COLS))
+    else:
+        predictions[list(LOS_COLS)] = np.nan
+
+    terms = score_training(predictions, truth)
+
+    assert terms == {"power_rmse_T03": pytest.approx(0.1), "power_minutes_T03": 10}
+
+
+def test_score_training_needs_a_power_column() -> None:
+    """Without a power column there is nothing to score, so it must be a clear error."""
+    truth = _training_truth()
+
+    with pytest.raises(ValueError, match=f"missing the {DOWNSTREAM_POWER_COL} column"):
+        score_training(_training_predictions(truth).drop(columns=[DOWNSTREAM_POWER_COL]), truth)
+
+
+@pytest.mark.parametrize("tz", [None, BST, NEPAL])
+def test_score_training_compares_minutes_and_blocks_in_utc(tz: timezone | None) -> None:
     """A naive (taken as UTC) or non-UTC index on either frame scores exactly as UTC, with UTC clock blocks."""
     index = pd.date_range("2026-02-20 00:05", periods=10, freq="1min", tz="UTC", name=TIMESTAMP_COL)
     truth = _lidar_block_truth().set_axis(index)
@@ -627,8 +653,8 @@ def test_score_training_rejects_duplicated_timestamps() -> None:
         score_training(pd.concat([predictions, predictions.iloc[:1]]), truth)
 
 
-@pytest.mark.parametrize("tz", [None, "Europe/London"])
-def test_write_submission_writes_utc_from_a_naive_or_non_utc_index(tmp_path: Path, tz: str | None) -> None:
+@pytest.mark.parametrize("tz", [None, BST])
+def test_write_submission_writes_utc_from_a_naive_or_non_utc_index(tmp_path: Path, tz: timezone | None) -> None:
     """A naive index is taken as UTC and a non-UTC one is converted, so both write the template's timestamps."""
     submission = submission_template()
     submission[[DOWNSTREAM_POWER_COL, LEFT_LOS_COL, RIGHT_LOS_COL]] = [500.0, 6.0, 7.0]

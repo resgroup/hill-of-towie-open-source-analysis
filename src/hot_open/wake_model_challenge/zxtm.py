@@ -24,6 +24,10 @@ Every scan sample is taken as valid and evenly spaced in scan angle, so each pro
 offset of the arc of the scan circle within its segment. That is close to where the circle crosses the segment
 height for the middle segments, and further inboard for the top and bottom ones. This is an approximation:
 samples missing from a segment move the true mean position away from it.
+
+The ZXTM measures one range at a time, about 5 s at each range in turn, so a range is measured for about 10 s of
+each minute. Each row is a rolling mean of about 3 s of scans, so the rows of one stay at a range are close to
+copies of each other, and a minute mean averages stays, not rows.
 """
 
 from pathlib import Path
@@ -46,7 +50,9 @@ SEGMENT_DEPTH_M = 16.4
 PROBE_RANGES_M = (48.0, 64.0, 85.0, 126.0, 208.0)
 LOS_RANGE_M = 126.0
 SIDES = ("Left", "Right")
-MIN_SAMPLES_PER_MINUTE = 5
+MIN_STAYS_PER_MINUTE = 2
+MAX_ROW_GAP = pd.Timedelta(seconds=3)
+LOAD_MARGIN = pd.Timedelta(minutes=1)
 RANGE_COL = "Range (m)"
 SEGMENT_LEVELS = ["range_m", "segment_height_m", "side"]
 
@@ -111,18 +117,30 @@ def los_magnitude(*, u: npt.ArrayLike, wd_deg: float, points: pd.DataFrame) -> n
 def zxtm_minute_means(zx_df: pd.DataFrame) -> pd.DataFrame:
     """Return the minute-mean LOS speed per (range, segment height, side) from ZXTM fastlog rows.
 
-    A probe-minute with fewer than ``MIN_SAMPLES_PER_MINUTE`` samples is NaN.
+    ``zx_df`` is the fastlog indexed by time, bad values NaN. A stay is a run of consecutive rows at one range; its
+    value is the mean of its valid rows and it belongs to the minute holding its midpoint. The minute mean is the
+    mean of its stays' values, and NaN for a probe-minute with fewer than ``MIN_STAYS_PER_MINUTE`` valid stays.
     """
+    cols = [los_col(side, height_m) for height_m in SEGMENT_HEIGHTS_M for side in SIDES]
+    times = pd.Series(zx_df.index, index=zx_df.index)
+    ranges = zx_df[RANGE_COL]
+    stay = (ranges.ne(ranges.shift()) | times.diff().gt(MAX_ROW_GAP)).cumsum().to_numpy()
+    stays = zx_df[cols].groupby(stay).mean()
+    first, last = times.groupby(stay).min(), times.groupby(stay).max()
+    stay_minute = (first + (last - first) / 2).dt.floor("1min")
+    stay_range = ranges.groupby(stay).first()
+    minutes = pd.date_range(stay_minute.min(), stay_minute.max(), freq="1min", name=zx_df.index.name)
     columns = {}
     for range_m in PROBE_RANGES_M:
-        at_range = zx_df.loc[zx_df[RANGE_COL] == range_m]
+        at_range = stays.loc[stay_range == range_m].groupby(stay_minute[stay_range == range_m])
+        means, counts = at_range.mean().reindex(minutes), at_range.count().reindex(minutes, fill_value=0)
         for height_m in SEGMENT_HEIGHTS_M:
             for side in SIDES:
-                resampled = at_range[los_col(side, height_m)].resample(pd.Timedelta(minutes=1))
-                columns[(range_m, height_m, side)] = resampled.mean().where(resampled.count() >= MIN_SAMPLES_PER_MINUTE)
-    means = pd.DataFrame(columns)
-    means.columns = means.columns.set_names(SEGMENT_LEVELS)
-    return means
+                col = los_col(side, height_m)
+                columns[(range_m, height_m, side)] = means[col].where(counts[col] >= MIN_STAYS_PER_MINUTE)
+    minute_means = pd.DataFrame(columns, index=minutes)
+    minute_means.columns = minute_means.columns.set_names(SEGMENT_LEVELS)
+    return minute_means
 
 
 class NoZxtmDataError(ValueError):
@@ -135,19 +153,21 @@ def load_zxtm_minute_df(
     """Load the ZXTM fastlog and return ``zxtm_minute_means`` for ``start_dt`` to ``end_dt_excl``.
 
     ``lidar_dir`` defaults to ``lidar_data`` in the configured data directory. ``NoZxtmDataError`` is raised if the
-    ZXTM has no data in the period.
+    ZXTM has no data in the period. Rows within ``LOAD_MARGIN`` either side are loaded too, so stays that cross
+    the period's edges are whole, and the minutes are then trimmed to the period.
     """
     zx_df = load_zx_lidar_fl_data(
         data_dir=lidar_dir or get_data_dir() / "lidar_data",
         lidar_unit_id=ZXTM_UNIT_ID,
-        start_dt=start_dt,
-        end_dt_excl=end_dt_excl,
+        start_dt=start_dt - LOAD_MARGIN,
+        end_dt_excl=end_dt_excl + LOAD_MARGIN,
         remove_bad_values=True,
     )
-    if zx_df.empty:
+    if zx_df.empty or not ((zx_df.index >= start_dt) & (zx_df.index < end_dt_excl)).any():
         msg = f"no ZXTM {ZXTM_UNIT_ID} fastlog data from {start_dt} to {end_dt_excl}"
         raise NoZxtmDataError(msg)
-    return zxtm_minute_means(zx_df)
+    minute_means = zxtm_minute_means(zx_df)
+    return minute_means.loc[(minute_means.index >= start_dt) & (minute_means.index < end_dt_excl)]
 
 
 def left_minus_right(df: pd.DataFrame, *, height_m: float = HUB_HEIGHT_M) -> pd.DataFrame:

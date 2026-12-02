@@ -133,27 +133,80 @@ def test_wind_from_the_right_of_the_axis_reads_faster_on_the_right_beam() -> Non
         assert los[(range_m, HUB_HEIGHT_M, "Right")] > los[(range_m, HUB_HEIGHT_M, "Left")]
 
 
-def test_zxtm_minute_means_need_five_samples_per_range() -> None:
-    """Each range comes round every 6 s, about 10 samples a minute; a probe-minute with fewer than 5 is NaN."""
-    index = pd.date_range("2026-02-20 01:00", periods=120, freq="1s", tz="UTC")
-    zx_df = pd.DataFrame(
-        {los_col(side, h): 6.0 for side in SIDES for h in SEGMENT_HEIGHTS_M}
-        | {RANGE_COL: np.tile([10, 48, 64, 85, 126, 208], 20)},
+T0 = pd.Timestamp("2026-02-20 01:00", tz="UTC")
+HUB_LEFT_126 = (126.0, 59.0, "Left")
+
+
+def _stays(*stays: tuple[float, float, list[float]]) -> pd.DataFrame:
+    """ZXTM rows from (start second, range, values) stays, one row a second, every LOS column set to the value."""
+    rows = [
+        (T0 + pd.Timedelta(seconds=start_s + i, milliseconds=300), range_m, value)
+        for start_s, range_m, values in stays
+        for i, value in enumerate(values)
+    ]
+    index = pd.DatetimeIndex([row[0] for row in rows])
+    return pd.DataFrame(
+        {los_col(side, h): [row[2] for row in rows] for side in SIDES for h in SEGMENT_HEIGHTS_M}
+        | {RANGE_COL: [row[1] for row in rows]},
         index=index,
     )
-    sparse = (zx_df.index >= index[60]) & (zx_df[RANGE_COL] == 48)
-    left_hub = zx_df[los_col("Left", 59.0)].to_numpy()
-    left_hub[np.flatnonzero(sparse)[4:]] = np.nan
-    zx_df[los_col("Left", 59.0)] = left_hub
-    zx_df.index = zx_df.index + pd.Timedelta(milliseconds=300)
+
+
+def _cycles(n_minutes: int, *, value: float = 6.0) -> list[tuple[float, float, list[float]]]:
+    """Six ranges in turn, 5 s each with the first row bad, so two stays per range per minute."""
+    return [
+        (cycle_s + 5 * k, range_m, [np.nan] + [value] * 4)
+        for cycle_s in range(0, 60 * n_minutes, 30)
+        for k, range_m in enumerate((10.0, 48.0, 64.0, 85.0, 126.0, 208.0))
+    ]
+
+
+def test_zxtm_minute_means_cover_every_probe_and_minute() -> None:
+    """Two full cycles a minute give a value at every range, segment height and side in every minute."""
+    means = zxtm_minute_means(_stays(*_cycles(2)))
+
+    assert list(means.index) == [T0, T0 + pd.Timedelta(minutes=1)]
+    assert set(means.columns.get_level_values("range_m")) == set(PROBE_RANGES_M)
+    assert means.notna().all().all()
+    assert means.to_numpy() == pytest.approx(6.0)
+
+
+def test_minute_mean_weighs_each_stay_equally() -> None:
+    """Rows within a stay are near copies, so a stay with one valid row counts as much as one with four."""
+    zx_df = _stays((20, 126.0, [np.nan, 4.0, 4.0, 4.0, 4.0]), (25, 48.0, [5.0]), (50, 126.0, [np.nan] * 4 + [10.0]))
+
+    assert zxtm_minute_means(zx_df).loc[T0, HUB_LEFT_126] == pytest.approx(7.0)
+
+
+def test_minute_with_one_valid_stay_is_nan_however_many_rows() -> None:
+    """Five valid rows from one stay are one look at the wind, not enough for a minute."""
+    zx_df = _stays((20, 126.0, [6.0] * 5), (25, 48.0, [5.0]), (50, 126.0, [np.nan] * 5))
+
+    assert pd.isna(zxtm_minute_means(zx_df).loc[T0, HUB_LEFT_126])
+
+
+def test_stay_belongs_to_the_minute_of_its_midpoint() -> None:
+    """A stay from 00:58 to 01:00 is in the first minute, its last row included."""
+    zx_df = _stays(
+        (20, 126.0, [6.0] * 3),
+        (25, 48.0, [5.0]),
+        (58, 126.0, [6.0] * 3),
+        (61, 48.0, [5.0]),
+        (70, 126.0, [20.0]),
+        (75, 48.0, [5.0]),
+        (80, 126.0, [20.0]),
+    )
 
     means = zxtm_minute_means(zx_df)
 
-    assert list(means.index) == list(index[[0, 60]])
-    assert means.loc[index[0], (48.0, 59.0, "Left")] == pytest.approx(6.0)
-    assert means[(48.0, 59.0, "Left")].isna().tolist() == [False, True]
-    assert means.loc[index[60], (48.0, 59.0, "Right")] == pytest.approx(6.0)
-    assert set(means.columns.get_level_values("range_m")) == set(PROBE_RANGES_M)
+    assert means[HUB_LEFT_126].tolist() == pytest.approx([6.0, 20.0])
+
+
+def test_rows_after_a_gap_start_a_new_stay_at_the_same_range() -> None:
+    """With no rows between them, two runs at one range are still two stays when there is a gap."""
+    zx_df = _stays((10, 126.0, [4.0]), (40, 126.0, [10.0] * 4))
+
+    assert zxtm_minute_means(zx_df).loc[T0, HUB_LEFT_126] == pytest.approx(7.0)
 
 
 def test_left_minus_right_at_hub_height_per_range() -> None:
@@ -165,6 +218,35 @@ def test_left_minus_right_at_hub_height_per_range() -> None:
     df = pd.DataFrame([[7.0, 5.0, 1.0, 9.0]], columns=columns)
 
     assert left_minus_right(df)[48.0].iloc[0] == pytest.approx(2.0)
+
+
+def test_load_zxtm_minute_df_keeps_stays_whole_across_the_period_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stay from 00:56 to 01:00 belongs before a period starting at 01:00; its last row must not count after it.
+
+    The loader clips rows to the window asked for, so without a margin that last row would be a stay of its own
+    and give the first minute the two stays it needs.
+    """
+    zx_df = _stays(
+        (20, 126.0, [6.0] * 5),
+        (25, 48.0, [5.0]),
+        (56, 126.0, [6.0] * 5),
+        (61, 48.0, [5.0]),
+        (90, 126.0, [20.0] * 5),
+        (95, 48.0, [5.0]),
+    )
+    monkeypatch.setattr(
+        zxtm,
+        "load_zx_lidar_fl_data",
+        lambda **kw: zx_df.loc[(zx_df.index >= kw["start_dt"]) & (zx_df.index < kw["end_dt_excl"])],
+    )
+    start = T0 + pd.Timedelta(minutes=1)
+
+    means = load_zxtm_minute_df(start_dt=start, end_dt_excl=start + pd.Timedelta(minutes=1), lidar_dir=tmp_path)
+
+    assert list(means.index) == [start]
+    assert pd.isna(means.loc[start, HUB_LEFT_126])
 
 
 def test_load_zxtm_minute_df_raises_when_the_period_has_no_data(

@@ -185,9 +185,10 @@ minutes = pair_minute_df(minutes, PAIRS_BY_NAME["T03->T07"])
 `pair_minute_df` renames a pair's two turbines by role instead (`upstream_power_kW`, `downstream_power_kW`,
 `upstream_yaw_misalignment_deg`, …), the names the scoring-day minute table and the truth use, so the features
 you train on have the same columns as the ones you will compute for the scoring days. The free-stream columns
-`ws_raw`, `wd` and `ti` are the same in both. A training table also has the downstream turbine's columns and, if
-you asked for the toggle tag, the toggle columns; the scoring-day table has neither, so leave them out of your
-features.
+`ws_raw`, `wd` and `ti` are the same in both. `pair_minute_df` also adds `upstream_scored`, as in the scoring-day
+table: whether the minute passes the upstream turbine's part of the scored-minute filter. A training table also
+has the downstream turbine's columns and, if you asked for the toggle tag, the toggle columns; the scoring-day
+table has neither, so leave them out of your features.
 
 Three things about the minute values that are easy to miss:
 

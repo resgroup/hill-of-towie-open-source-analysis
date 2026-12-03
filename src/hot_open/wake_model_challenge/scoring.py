@@ -13,7 +13,8 @@ The scorer picks the scored minutes from the truth file: upstream consensus wind
 upstream nacelle wind speed in ``WS_RANGE_MS``, both turbines operating normally all minute and upstream power
 above ``MIN_UPSTREAM_POWER_KW``. A minute is LiDAR-scored when it is scored and has both measured LOS values.
 
-- power error, per scored minute = (predicted downstream - measured downstream) / measured upstream;
+- power error, per scored minute = (predicted downstream - measured downstream) / measured upstream, clipped to
+  +/- ``MAX_ABS_POWER_ERROR``;
 - L-R error, per ``LIDAR_BLOCK`` block with at least ``MIN_LIDAR_MINUTES_PER_BLOCK`` LiDAR-scored minutes: L and
   R are each averaged over those minutes, predicted and measured alike, and the error is the difference between
   the predicted and measured L-R = 100 (|L| - |R|) / ((|L| + |R|) / 2), in percentage points.
@@ -24,7 +25,8 @@ turbine's periods, and one L-R term, the RMSE over blocks::
     score = POWER_WEIGHT sum(RMSE(power error) / POWER_NORMALISER) + LR_WEIGHT RMSE(L-R error) / LR_NORMALISER_PCT
 
 Lower is better. The normalisers are about the errors of a model that ignores steering on T03 -> T07, so about 1
-is no better than ignoring steering there.
+is no better than ignoring steering there. ``overall_score`` is this formula, ``score_training`` gives the terms
+for any truth frame and ``score_training_by`` for groups of its minutes.
 
 Usage::
 
@@ -37,6 +39,7 @@ the blank template with ``write_submission_template()``.
 import argparse
 import json
 import sys
+from collections.abc import Hashable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -109,6 +112,9 @@ SCORING_PERIODS = tuple(sorted((start, end, pair.name) for pair in PAIRS for sta
 
 WS_RANGE_MS = (6.0, 12.0)
 MIN_UPSTREAM_POWER_KW = 150.0
+# An error of 1 is the upstream turbine's whole output. In a few minutes the downstream turbine makes several times
+# the upstream turbine's power, which no model can predict; uncapped, those minutes would decide the score.
+MAX_ABS_POWER_ERROR = 1.0
 POWER_NORMALISER = 0.4
 LR_NORMALISER_PCT = 20.0
 POWER_WEIGHT = 0.25
@@ -313,6 +319,17 @@ def score_submission(submission: pd.DataFrame, truth: pd.DataFrame) -> dict[str,
         msg = "truth and submission pairs differ"
         raise ValueError(msg)
     terms = _score_terms(submission, truth)
+    return {"score": overall_score(terms), **terms}
+
+
+def overall_score(terms: Mapping[str, float | int]) -> float:
+    """Return the challenge score from the RMSE terms of ``score_submission`` or ``score_training``.
+
+    That is ``POWER_WEIGHT`` times each upstream turbine's power RMSE over ``POWER_NORMALISER``, plus ``LR_WEIGHT``
+    times the L-R RMSE over ``LR_NORMALISER_PCT``. All four terms are needed: ``ValueError`` is raised, naming the
+    term, if an upstream turbine has no scored power minutes or no LiDAR block is scored, as for a training
+    truth that holds one pair.
+    """
     score = 0.0
     for wtg in UPSTREAM_WTGS:
         if f"power_rmse_{wtg}" not in terms:
@@ -323,7 +340,7 @@ def score_submission(submission: pd.DataFrame, truth: pd.DataFrame) -> dict[str,
         msg = "no scored LiDAR blocks"
         raise ValueError(msg)
     score += LR_WEIGHT * float(terms["lr_rmse_pct_points"]) / LR_NORMALISER_PCT
-    return {"score": score, **terms}
+    return score
 
 
 def score_training(predictions: pd.DataFrame, truth: pd.DataFrame) -> dict[str, float | int]:
@@ -334,9 +351,10 @@ def score_training(predictions: pd.DataFrame, truth: pd.DataFrame) -> dict[str, 
     read in LiDAR pairs' minutes, and with no LOS predictions at all (columns absent or entirely empty) only the
     power terms are scored. Both indexes are compared in UTC, and a naive index is taken to be UTC. The terms are
     computed exactly as in ``score_submission``, for the upstream turbines that have scored minutes and the LiDAR
-    term if a block is scored. There is no overall score, because not every term need be present. ``ValueError`` is
-    raised if a timestamp is duplicated, a scored minute has a missing or non-finite prediction or a negative LOS
-    speed, or no minute is scored.
+    term if a block is scored. There is no overall score, because not every term need be present; with all four,
+    ``overall_score`` gives it. ``ValueError`` is raised if a timestamp is duplicated, a scored minute has a missing
+    or non-finite prediction or a negative LOS speed, or no minute is scored. ``score_training_by`` scores groups
+    of the minutes separately.
     """
     if DOWNSTREAM_POWER_COL not in predictions.columns:
         msg = f"predictions are missing the {DOWNSTREAM_POWER_COL} column"
@@ -372,6 +390,39 @@ def score_training(predictions: pd.DataFrame, truth: pd.DataFrame) -> dict[str, 
     return terms
 
 
+def score_training_by(
+    predictions: pd.DataFrame, truth: pd.DataFrame, by: pd.Series | np.ndarray | Sequence[Hashable]
+) -> dict[Hashable, dict[str, float | int]]:
+    """Return ``score_training`` for each group of ``truth``'s minutes, keyed by the group's label in ``by``.
+
+    ``by`` has a label for every row of ``truth``: a Series on ``truth``'s index or anything of ``truth``'s length,
+    e.g. a toggle-on flag (keys ``True`` and ``False``) or the minute's month. Each group is scored on its own
+    minutes alone, as if ``truth`` held nothing else, so an L-R block is scored in a group when the group has
+    ``MIN_LIDAR_MINUTES_PER_BLOCK`` LiDAR-scored minutes in it. Minutes with a missing label are left out, and so
+    is a group with no scored minute. ``ValueError`` is raised as in ``score_training``, and if no group has a
+    scored minute.
+    """
+    if isinstance(by, pd.Series):
+        not_labelled = truth.index.difference(by.index)
+        if len(not_labelled):
+            msg = f"by is missing {len(not_labelled)} truth timestamps, e.g. {not_labelled[0]}"
+            raise ValueError(msg)
+        labels = by.reindex(truth.index)
+    else:
+        if len(by) != len(truth):
+            msg = f"by has {len(by)} labels for {len(truth)} truth rows"
+            raise ValueError(msg)
+        labels = pd.Series(by, index=truth.index)
+    scored = scored_minutes(truth)["power"]
+    groups: dict[Hashable, dict[str, float | int]] = {}
+    for label in sorted(labels[scored].dropna().unique()):
+        groups[label] = score_training(predictions, truth.loc[labels.eq(label).to_numpy()])
+    if not groups:
+        msg = "no scored minutes"
+        raise ValueError(msg)
+    return groups
+
+
 def _score_terms(predictions: pd.DataFrame, truth: pd.DataFrame) -> dict[str, float | int]:
     mask = scored_minutes(truth)
     upstream = truth[PAIR_COL].map({pair.name: pair.upstream for pair in PAIRS})
@@ -381,7 +432,8 @@ def _score_terms(predictions: pd.DataFrame, truth: pd.DataFrame) -> dict[str, fl
         if not scored.any():
             continue
         p, t = predictions.loc[scored], truth.loc[scored]
-        terms[f"power_rmse_{wtg}"] = _rmse((p[DOWNSTREAM_POWER_COL] - t[DOWNSTREAM_POWER_COL]) / t[UPSTREAM_POWER_COL])
+        error = (p[DOWNSTREAM_POWER_COL] - t[DOWNSTREAM_POWER_COL]) / t[UPSTREAM_POWER_COL]
+        terms[f"power_rmse_{wtg}"] = _rmse(error.clip(-MAX_ABS_POWER_ERROR, MAX_ABS_POWER_ERROR))
         terms[f"power_minutes_{wtg}"] = int(scored.sum())
     p, t = lidar_block_means(predictions, truth)
     if len(t):

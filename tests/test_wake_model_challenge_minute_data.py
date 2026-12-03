@@ -746,3 +746,17 @@ def test_load_hot_fl_data_returns_an_empty_frame_for_a_turbine_with_no_files(
     )
 
     assert fl_df.empty
+
+
+def test_concat_turbines_keeps_every_second_when_one_turbine_stops_early() -> None:
+    """Under pandas 2 a plain concat of two regular microsecond indexes of different lengths drops most rows."""
+
+    def one_turbine(wtg: str, seconds: int) -> pd.DataFrame:
+        index = pd.date_range("2026-02-11", periods=seconds, freq="1s", tz="UTC", unit="us", name="timestamp")
+        return pd.DataFrame({(wtg, "ActPower_Value"): 1.0}, index=index)
+
+    actual = minute_data.concat_turbines([one_turbine("T11", 5_000), one_turbine("T14", 7_000)])
+
+    assert len(actual) == 7_000
+    assert actual[("T11", "ActPower_Value")].notna().sum() == 5_000
+    assert actual[("T14", "ActPower_Value")].notna().all()

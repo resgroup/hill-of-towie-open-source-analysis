@@ -249,6 +249,16 @@ def _on_one_second_grid(
     return fl_df
 
 
+def concat_turbines(parts: Sequence[pd.DataFrame]) -> pd.DataFrame:
+    """Return the turbines' 1 Hz frames side by side on the union of their time indexes.
+
+    The index frequency is dropped first. pandas 2 forms the union of two regular microsecond indexes of different
+    lengths wrongly (one row every 1,000 s), which would blank almost every second of a period in which one turbine
+    stops logging before the other.
+    """
+    return pd.concat([part.set_index(pd.DatetimeIndex(part.index, freq=None)) for part in parts], axis=1)
+
+
 def load_period_fl_df(  # noqa: PLR0913
     wtgs: Sequence[str],
     *,
@@ -292,7 +302,7 @@ def load_period_fl_df(  # noqa: PLR0913
                 tags=[*MINUTE_TAGS, *extra_tags],
             )
         )
-    fl_df = pd.concat(parts, axis=1)
+    fl_df = concat_turbines(parts)
     if allow_missing_days:
         fl_df = _on_one_second_grid(fl_df, wtgs=wtgs, start=load_start, end_excl=load_end_excl)
     missing = days_without_power(fl_df, wtgs=wtgs, start_dt=start, end_dt_excl=end_excl)

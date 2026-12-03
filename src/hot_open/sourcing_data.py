@@ -288,7 +288,7 @@ def ensure_hot_data_files(
     missing_requested = [f for f in requested if not (target_dir / f).is_file()]
     missing_small = _missing_small_files_from_cached_metadata(target_dir, _HOT_V2_RECORD_ID)
     if not missing_requested and not missing_small:
-        logger.info(
+        logger.debug(
             "ensure_hot_data_files: all %d requested files already present at %s "
             "(and no missing small files in cached metadata), skipping download",
             len(requested),
@@ -356,7 +356,7 @@ def ensure_extracted(zip_name: str, *, data_dir: Path | None = None) -> Path:
     top_level = target_dir / layout.top_level
     sentinel = target_dir / layout.sentinel
     if sentinel.exists():
-        logger.info(
+        logger.debug(
             "ensure_extracted: %s already extracted (sentinel %s present), skipping",
             zip_name,
             sentinel,

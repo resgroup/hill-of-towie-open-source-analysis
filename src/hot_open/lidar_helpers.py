@@ -194,7 +194,7 @@ def load_zx_lidar_fl_data(  # noqa: C901, PLR0912, PLR0913
         / f"{lidar_unit_id}_{start_dt.strftime('%Y%m%d')}_{end_dt_excl.strftime('%Y%m%d')}_{cache_key}.parquet"
     )
     if cache_path.exists():
-        logger.info("Reading: %s", cache_path)
+        logger.debug("Reading: %s", cache_path)
         return read_parquet(cache_path)
     _ensure_public_lidar_extracted(data_dir)
     device_decr = "ZTM" if int(lidar_unit_id) >= ZX_ZTM_DEVICE_ID_MIN else ""
@@ -264,9 +264,9 @@ def load_zx_lidar_fl_data(  # noqa: C901, PLR0912, PLR0913
     return_df = (
         return_df[(return_df.index >= pd.Timestamp(start_dt)) & (return_df.index < pd.Timestamp(end_dt_excl))]
     ).sort_index()
-    logger.info("Writing: %s", cache_path)
+    logger.debug("Writing: %s", cache_path)
     write_parquet_atomic(return_df, cache_path)
-    logger.info("Reading: %s", cache_path)
+    logger.debug("Reading: %s", cache_path)
     return read_parquet(cache_path)
 
 

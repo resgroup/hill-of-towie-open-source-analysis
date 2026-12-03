@@ -117,6 +117,19 @@ class TestCacheSourceFreshness:
         _call(filestore, cache)  # source unchanged -> cache hit
         assert sum(spy_make) == 1
 
+    @pytest.mark.usefixtures("spy_make")
+    def test_per_day_cache_lines_are_debug_not_info(self, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+        """A long load makes one cache write or read per device-day, which must not drown INFO progress lines."""
+        filestore, cache = tmp_path / "fs", tmp_path / "cache"
+        _write_source_file(filestore=filestore, date_str="2024-01-01", mtime=1000.0)
+
+        with caplog.at_level("DEBUG", logger="hot_open.fastlog_helpers"):
+            _call(filestore, cache)  # writes the cache
+            _call(filestore, cache)  # reads it
+
+        logged = [(record.levelname, record.getMessage().split(":")[0]) for record in caplog.records]
+        assert logged == [("DEBUG", "Writing"), ("DEBUG", "Reading")]
+
     def test_newer_source_invalidates_cache(self, tmp_path: Path, spy_make: list[int]) -> None:
         filestore, cache = tmp_path / "fs", tmp_path / "cache"
         src = _write_source_file(filestore=filestore, date_str="2024-01-01", mtime=1000.0)
@@ -1515,6 +1528,18 @@ class TestSubsamplingGrid:
             busy_tags=("ActPower_Value", "AcWindSp_AcWindSp"),
         )
         assert chosen == 100  # not 1000: the slower tag must not set the grid for the faster one
+
+    def test_the_chosen_grid_is_logged_at_debug(self, caplog: pytest.LogCaptureFixture) -> None:
+        """The grid is chosen once per device-day, so its line must stay out of INFO."""
+        with caplog.at_level("DEBUG", logger="hot_open.fastlog_helpers"):
+            flh._resolve_subsampling_timebase_ms(  # noqa: SLF001
+                subsampling_timebase_ms="auto",
+                timebase_s=1,
+                raw_df_dict={"ActPower_Value": _tag_at_interval("ActPower_Value", 100)},
+                busy_tags=("ActPower_Value",),
+            )
+
+        assert [(r.levelname, r.getMessage().split(" grid ")[0]) for r in caplog.records] == [("DEBUG", "sub-sampling")]
 
     def test_auto_is_capped_at_one_second(self) -> None:
         # A slowly logged signal, as an OPC-style source can be. The grid stops at 1s rather than

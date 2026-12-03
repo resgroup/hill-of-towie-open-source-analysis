@@ -308,7 +308,7 @@ def _get_resampled_one_chunk_cached(  # noqa: PLR0913
             # A freshly written parquet's mtime is later than every source file read to build it,
             # so an unchanged chunk stays a hit; a backfilled one (newer source mtime) recomputes.
             if source_mtime is None or cache_path.stat().st_mtime >= source_mtime:
-                logger.info("Reading: %s", cache_path)
+                logger.debug("Reading: %s", cache_path)
                 return read_parquet(cache_path)
             logger.info("Cache stale (source newer than cache); recomputing: %s", cache_path)
 
@@ -321,7 +321,7 @@ def _get_resampled_one_chunk_cached(  # noqa: PLR0913
     )
     if cache_dir is not None and not result_df.empty:
         try:
-            logger.info("Writing: %s", cache_path)
+            logger.debug("Writing: %s", cache_path)
             write_parquet_atomic(result_df, cache_path)
         except ArrowInvalid as e:
             msg = f"Error saving resampled data to cache at {cache_path}: {e}"
@@ -842,8 +842,7 @@ def _resolve_subsampling_timebase_ms(
         ceiling = min(_MAX_AUTO_SUBSAMPLING_MS, timebase_s * 1000 // _MIN_UPSAMPLING_FACTOR)
         allowed = [x for x in _ALLOWED_SUBSAMPLING_MS if x <= min(fastest_ms, ceiling)]
         chosen = max(allowed) if allowed else min(_ALLOWED_SUBSAMPLING_MS)
-        msg = f"sub-sampling grid {chosen}ms from a fastest busy-tag interval of {fastest_ms:.0f}ms"
-        logger.info(msg)
+        logger.debug("sub-sampling grid %dms from a fastest busy-tag interval of %.0fms", chosen, fastest_ms)
         return chosen
     if not isinstance(subsampling_timebase_ms, int) or isinstance(subsampling_timebase_ms, bool):
         msg = f"subsampling_timebase_ms must be an int or 'auto', got {subsampling_timebase_ms!r}"

@@ -595,6 +595,16 @@ def test_score_training_by_leaves_out_unlabelled_minutes_and_groups_with_nothing
     assert groups["a"]["power_minutes_T03"] == 4
 
 
+def test_score_training_by_takes_labels_of_different_types_in_first_seen_order() -> None:
+    """Labels need not be orderable against each other."""
+    truth = _training_truth()
+    labels = pd.Series(["on"] * 4 + [1] * 6, index=truth.index, dtype=object)
+
+    groups = score_training_by(_training_predictions(truth), truth, labels)
+
+    assert list(groups) == ["on", 1]
+
+
 def test_score_training_by_needs_a_label_for_every_truth_row() -> None:
     """Labels that do not line up with the truth must fail, not score the wrong minutes."""
     truth = _training_truth()

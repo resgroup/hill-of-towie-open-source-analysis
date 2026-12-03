@@ -399,7 +399,8 @@ def score_training_by(
     e.g. a toggle-on flag (keys ``True`` and ``False``) or the minute's month. Each group is scored on its own
     minutes alone, as if ``truth`` held nothing else, so an L-R block is scored in a group when the group has
     ``MIN_LIDAR_MINUTES_PER_BLOCK`` LiDAR-scored minutes in it. Minutes with a missing label are left out, and so
-    is a group with no scored minute. ``ValueError`` is raised as in ``score_training``, and if no group has a
+    is a group with no scored minute. The groups are in the order their labels first appear, so labels of
+    different types are fine. ``ValueError`` is raised as in ``score_training``, and if no group has a
     scored minute.
     """
     if isinstance(by, pd.Series):
@@ -415,7 +416,7 @@ def score_training_by(
         labels = pd.Series(by, index=truth.index)
     scored = scored_minutes(truth)["power"]
     groups: dict[Hashable, dict[str, float | int]] = {}
-    for label in sorted(labels[scored].dropna().unique()):
+    for label in labels[scored].dropna().unique():
         groups[label] = score_training(predictions, truth.loc[labels.eq(label).to_numpy()])
     if not groups:
         msg = "no scored minutes"

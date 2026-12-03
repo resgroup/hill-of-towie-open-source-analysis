@@ -83,7 +83,9 @@ def _los_one_floris_run_per_minute(
         points = probe_points(rotor_x=rotor_x, rotor_y=rotor_y, yaw_pos_deg=row["down_yaw_position"])
         u = fmodel.sample_flow_at_points(points["x"].to_numpy(), points["y"].to_numpy(), points["z"].to_numpy())[0]
         rows[timestamp] = pd.Series(los_magnitude(u=u, wd_deg=row["wd"], points=points), index=points.index)
-    return pd.concat(rows, axis=1).T.rename_axis(df.index.name)
+    los = pd.concat(rows, axis=1).T
+    los.index.name = df.index.name
+    return los
 
 
 @pytest.mark.parametrize("batch_size", [1, 3, 30])

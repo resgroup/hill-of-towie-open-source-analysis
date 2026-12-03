@@ -21,6 +21,10 @@ scoring day's fastlog needs the previous day too, to forward-fill across midnigh
 ``ActLimit_Power`` and ``PowerRed_PowerRed``, whose midnight values the loader reads to forward-fill them to the end
 of the day.
 
+``make_scoring_datapack.py`` assembles those files from a full Filestore, as a participant pack (the upstream
+turbines) and an organiser-only pack (the downstream turbines and the ZXTM), and its docstring gives the command
+that builds the truth from the two.
+
 The fastlog cache is keyed without the filestore directory, so build the truth with a cache directory
 (``HOT_OPEN_CACHE_DIR``) that has not cached these days from another filestore.
 

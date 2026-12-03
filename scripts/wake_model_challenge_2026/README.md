@@ -543,8 +543,8 @@ the example:
 |---|---|---|---|---|---|
 | T03 → T07 | copy upstream | 0.459 | 5,115 | 42.5 pp | 345 |
 | T03 → T07 | FLORIS example | 0.464 | 5,115 | 22.3 pp | 345 |
-| T11 → T14 | copy upstream | 0.403 | 9,454 | - | - |
-| T11 → T14 | FLORIS example | 0.325 | 9,454 | - | - |
+| T11 → T14 | copy upstream | 0.411 | 10,469 | - | - |
+| T11 → T14 | FLORIS example | 0.325 | 10,469 | - | - |
 | T07 → T04 | copy upstream | 0.413 | 1,878 | - | - |
 | T07 → T04 | FLORIS example | 0.311 | 1,878 | - | - |
 

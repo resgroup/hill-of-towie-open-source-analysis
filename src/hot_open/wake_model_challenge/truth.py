@@ -72,7 +72,12 @@ def _truth_for_period(  # noqa: PLR0913
 
 
 def _truth_from_minutes(
-    minute_df: pd.DataFrame, pair: TurbinePair, *, lidar_dir: Path | None, allow_missing_data: bool
+    minute_df: pd.DataFrame,
+    pair: TurbinePair,
+    *,
+    lidar_dir: Path | None,
+    allow_missing_data: bool,
+    los_minutes: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     minute_df = pair_minute_df(minute_df, pair)
     start, end_excl = minute_df.index.min(), minute_df.index.max() + pd.Timedelta(minutes=1)
@@ -89,7 +94,10 @@ def _truth_from_minutes(
         }
     )
     truth[PAIR_COL] = pair.name
-    if pair.lidar:
+    if pair.lidar and los_minutes is not None:
+        for col, side in ((LEFT_LOS_COL, "Left"), (RIGHT_LOS_COL, "Right")):
+            truth[col] = los_minutes[(LOS_RANGE_M, HUB_HEIGHT_M, side)].reindex(truth.index)
+    elif pair.lidar:
         blocks = day_blocks(start, end_excl)
         for i, (block_start, block_end_excl) in enumerate(blocks, start=1):
             logger.info("ZXTM minute means: block %d of %d, from %s", i, len(blocks), block_start)
@@ -150,7 +158,11 @@ def training_truth(
 
 
 def training_truth_from_minutes(
-    minute_df: pd.DataFrame, pair: TurbinePair, *, lidar_dir: Path | None = None
+    minute_df: pd.DataFrame,
+    pair: TurbinePair,
+    *,
+    lidar_dir: Path | None = None,
+    los_minutes: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Return the measured values for ``pair`` from a minute table you already have, without loading fastlog again.
 
@@ -158,8 +170,10 @@ def training_truth_from_minutes(
     turbine as ``free_stream_wtg``, renamed by ``pair_minute_df`` or not; extra columns such as the toggle ones
     are ignored. The result is what ``training_truth`` gives for the same minutes, so a table loaded once with the
     toggle tag serves for the features, the toggle split and the truth. Only the ZXTM is loaded, for the LiDAR
-    pair, from ``lidar_dir`` as in ``training_truth``. The rows are kept as they are, and they must lie in the
-    public datapack: ``ValueError`` is raised if the last one is after ``PUBLIC_DATA_END_EXCL``.
+    pair, from ``lidar_dir`` as in ``training_truth``; to skip that too, pass ``los_minutes``, the ZXTM minute
+    means you already have from ``zxtm.load_zxtm_minute_df``, indexed by UTC minute start. A minute it does not
+    hold has no LOS values. The rows are kept as they are, and they must lie in the public datapack:
+    ``ValueError`` is raised if the last one is after ``PUBLIC_DATA_END_EXCL``.
     """
     if len(minute_df) == 0:
         msg = "minute_df has no rows"
@@ -172,16 +186,39 @@ def training_truth_from_minutes(
     if missing:
         msg = f"minute_df is missing columns {missing}; build it for both turbines of {pair.name}"
         raise ValueError(msg)
-    return _truth_from_minutes(minute_df, pair, lidar_dir=lidar_dir, allow_missing_data=True)
+    return _truth_from_minutes(minute_df, pair, lidar_dir=lidar_dir, allow_missing_data=True, los_minutes=los_minutes)
 
 
-def training_truth_10min(
+def _upstream_minutes_for_period(
+    minute_df: pd.DataFrame, pair: TurbinePair, *, start: pd.Timestamp, end_excl: pd.Timestamp
+) -> pd.DataFrame:
+    index = pd.DatetimeIndex(minute_df.index)
+    if index.tz is None:
+        msg = "minute_df must have a timezone-aware index"
+        raise ValueError(msg)
+    minute_df = pair_minute_df(minute_df.set_axis(index.tz_convert("UTC").rename(TIMESTAMP_COL)), pair)
+    needed = ["wd", "ws_raw", UPSTREAM_POWER_COL, UPSTREAM_SCORED_COL]
+    missing = [col for col in needed if col not in minute_df.columns]
+    if missing:
+        msg = (
+            f"minute_df is missing columns {missing}; build it for {pair.upstream} with {pair.upstream} "
+            "as the free stream"
+        )
+        raise ValueError(msg)
+    minutes = pd.date_range(start, end_excl, freq="1min", inclusive="left", name=TIMESTAMP_COL)
+    minute_df = minute_df[needed].reindex(minutes)
+    minute_df[UPSTREAM_SCORED_COL] = minute_df[UPSTREAM_SCORED_COL].astype("boolean").fillna(value=False).astype(bool)
+    return minute_df
+
+
+def training_truth_10min(  # noqa: PLR0913
     pair: TurbinePair,
     *,
     start: pd.Timestamp,
     end_excl: pd.Timestamp,
     fastlog_dirs: Sequence[Path] | None = None,
     data_dir: Path | None = None,
+    minute_df: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Return 10-minute measured values for ``pair``, with the downstream power from the 10-minute SCADA.
 
@@ -191,20 +228,26 @@ def training_truth_10min(
     (how many of the ten minutes pass the upstream part of the scored-minute filter) and the downstream turbine's
     mean power. The upstream means are NaN unless all ten minutes are present. Whether the downstream turbine
     operated normally is not known at this resolution. The period must lie in the public datapack, as for
-    ``training_truth``; ``data_dir`` defaults to the configured data directory.
+    ``training_truth``; ``data_dir`` defaults to the configured data directory. The upstream turbine's fastlog
+    is read from ``fastlog_dirs`` unless ``minute_df`` is given: a minute table you already have for the period
+    with the upstream turbine as the free stream, from ``minute_data.upstream_minute_df`` or
+    ``minute_df_for_period``, renamed by ``pair_minute_df`` or not. A minute it does not hold counts as missing.
     """
     start, end_excl = _check_public_period(start, end_excl)
     ten_min = pd.Timedelta(minutes=MINUTES_PER_TEN_MINUTES)
     if start != start.floor("10min") or end_excl != end_excl.floor("10min"):
         msg = "start and end_excl must be on 10-minute boundaries"
         raise ValueError(msg)
-    minute_df = upstream_minute_df(
-        pair,
-        start=start,
-        end_excl=end_excl,
-        fastlog_dirs=fastlog_dirs if fastlog_dirs is not None else [get_filestore_dir()],
-        allow_missing_days=True,
-    )
+    if minute_df is None:
+        minute_df = upstream_minute_df(
+            pair,
+            start=start,
+            end_excl=end_excl,
+            fastlog_dirs=fastlog_dirs if fastlog_dirs is not None else [get_filestore_dir()],
+            allow_missing_days=True,
+        )
+    else:
+        minute_df = _upstream_minutes_for_period(minute_df, pair, start=start, end_excl=end_excl)
     means = minute_df[["ws_raw", UPSTREAM_POWER_COL]].resample(ten_min).mean()
     wd = circ_mean_resample_degrees(minute_df[["wd"]], resample_timedelta=ten_min)["wd"]
     complete = minute_df[["wd", "ws_raw", UPSTREAM_POWER_COL]].notna().all(axis=1).resample(ten_min).sum()

@@ -13,6 +13,7 @@ from hot_open.wake_model_challenge.minute_data import (
     WD_COL,
     minute_df_for_period,
     pair_minute_df,
+    upstream_minute_df,
 )
 from hot_open.wake_model_challenge.scoring import (
     DOWNSTREAM_NORMAL_COL,
@@ -231,6 +232,44 @@ def test_training_truth_10min_joins_upstream_minutes_to_downstream_scada(
     assert np.isnan(truth[UPSTREAM_POWER_COL].iloc[2])
 
 
+@pytest.mark.parametrize("table", ["upstream", "period", "period_renamed"])
+def test_training_truth_10min_takes_a_minute_table_instead_of_loading_fastlog(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, table: str
+) -> None:
+    """A minute table already loaded must give the same 10-minute truth, so the fastlog is not read twice."""
+    pair = PAIRS_BY_NAME["T07->T08"]
+    start = pd.Timestamp("2026-02-20 01:00", tz="UTC")
+    end_excl = start + pd.Timedelta(minutes=30)
+    fl_df = _patch_ten_minute_loaders(monkeypatch, start=start, n_minutes=30)
+    second_block = (fl_df.index >= start + pd.Timedelta(minutes=10)) & (fl_df.index < start + pd.Timedelta(minutes=13))
+    fl_df.loc[second_block, ("T07", POWER_COL)] = 100.0
+    expected = training_truth_10min(pair, start=start, end_excl=end_excl, fastlog_dirs=[tmp_path], data_dir=tmp_path)
+    if table == "upstream":
+        minutes = upstream_minute_df(pair, start=start, end_excl=end_excl, fastlog_dirs=[tmp_path])
+    else:
+        minutes = minute_df_for_period(
+            ["T07"], free_stream_wtg="T07", start=start, end_excl=end_excl, fastlog_dirs=[tmp_path]
+        )
+        if table == "period_renamed":
+            minutes = pair_minute_df(minutes, pair)
+
+    def no_fastlog(*_: object, **__: object) -> pd.DataFrame:
+        msg = "the fastlog must not be loaded again"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(minute_data, "load_period_fl_df", no_fastlog)
+
+    truth = training_truth_10min(pair, start=start, end_excl=end_excl, data_dir=tmp_path, minute_df=minutes)
+    short = training_truth_10min(pair, start=start, end_excl=end_excl, data_dir=tmp_path, minute_df=minutes.iloc[:25])
+
+    assert expected[UPSTREAM_SCORED_MINUTES_COL].tolist() == [10, 7, 10]
+    pd.testing.assert_frame_equal(truth, expected)
+    assert short[UPSTREAM_SCORED_MINUTES_COL].tolist() == [10, 7, 5]
+    assert np.isnan(short[UPSTREAM_POWER_COL].iloc[2])
+    with pytest.raises(ValueError, match="missing columns"):
+        training_truth_10min(pair, start=start, end_excl=end_excl, data_dir=tmp_path, minute_df=minutes[["wd"]])
+
+
 def test_training_truth_10min_refuses_a_period_after_the_public_datapack() -> None:
     """The 10-minute route has the same limit as the minute one."""
     with pytest.raises(ValueError, match="only built for the public datapack"):
@@ -296,6 +335,32 @@ def test_training_truth_from_minutes_matches_training_truth_without_loading_fast
     pd.testing.assert_frame_equal(truth, expected)
     reversed_truth = training_truth_from_minutes(minutes.iloc[::-1], pair, lidar_dir=tmp_path)
     pd.testing.assert_frame_equal(reversed_truth, expected.iloc[::-1])
+
+
+def test_training_truth_from_minutes_takes_zxtm_minute_means_instead_of_loading_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ZXTM minute means already loaded must be used as they are, so the LiDAR is not read twice."""
+    pair = PAIRS_BY_NAME["T03->T07"]
+    _patch_loaders(monkeypatch, wtgs=["T03", "T07"])
+    expected = training_truth(pair, start=START, end_excl=END_EXCL, fastlog_dirs=[tmp_path], lidar_dir=tmp_path)
+    minutes = minute_df_for_period(
+        ["T03", "T07"], free_stream_wtg="T03", start=START, end_excl=END_EXCL, fastlog_dirs=[tmp_path]
+    )
+    los = truth_module.load_zxtm_minute_df(start_dt=START, end_dt_excl=END_EXCL)
+
+    def no_zxtm(**_: object) -> pd.DataFrame:
+        msg = "the ZXTM must not be loaded again"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(truth_module, "load_zxtm_minute_df", no_zxtm)
+
+    truth = training_truth_from_minutes(minutes, pair, los_minutes=los)
+    partial = training_truth_from_minutes(minutes, pair, los_minutes=los.loc[los.index >= START + pd.Timedelta("2min")])
+
+    pd.testing.assert_frame_equal(truth, expected)
+    assert partial[LEFT_LOS_COL].isna().tolist() == [True, True, False, False, False]
+    assert partial[RIGHT_LOS_COL].dropna().tolist() == [6.0, 6.0, 6.0]
 
 
 def test_training_truth_from_minutes_refuses_minutes_after_the_public_datapack_and_missing_columns() -> None:

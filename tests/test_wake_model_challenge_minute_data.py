@@ -493,6 +493,33 @@ def test_minute_df_for_period_gives_the_same_rows_whatever_the_block_size(
     assert one_block[["ws_raw", "wd", "ti", "T07_power"]].notna().all(axis=None)
 
 
+def test_toggle_flags_stay_boolean_when_a_block_has_no_toggle_data(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``predictions[minutes["upstream_toggle_on"]]`` must work, so a block without the tag gives False, not NaN."""
+    start = pd.Timestamp("2026-02-19 23:58", tz="UTC")
+    end_excl = pd.Timestamp("2026-02-20 00:02", tz="UTC")
+    midnight = pd.Timestamp("2026-02-20", tz="UTC")
+
+    def fake_load(wtgs: list[str], *, start: pd.Timestamp, end_excl: pd.Timestamp, **_: object) -> pd.DataFrame:
+        fl_df = one_hz_fl_df(wtgs=wtgs, start=start, n_minutes=int((end_excl - start) / pd.Timedelta(minutes=1)))
+        fl_df[("T03", TOGGLE_COL)] = 1.0
+        return fl_df.drop(columns=[("T03", TOGGLE_COL)]) if start >= midnight else fl_df
+
+    monkeypatch.setattr(minute_data, "load_period_fl_df", fake_load)
+    monkeypatch.setattr(minute_data, "day_blocks", lambda s, e: day_blocks(s, e, max_days=1))
+
+    minutes = pair_minute_df(
+        minute_df_for_period(["T03"], free_stream_wtg="T03", start=start, end_excl=end_excl, extra_tags=[TOGGLE_COL]),
+        PAIRS_BY_NAME["T03->T07"],
+    )
+
+    assert minutes["upstream_toggle_on"].dtype == bool
+    assert minutes["upstream_toggle_off"].dtype == bool
+    assert minutes["upstream_toggle_on"].tolist() == [True, True, False, False]
+    assert not minutes["upstream_toggle_off"].any()
+    assert len(minutes[minutes["upstream_toggle_on"]]) == 2
+    assert minutes["upstream_toggle_mean"].isna().tolist() == [False, False, True, True]
+
+
 def test_load_period_fl_df_loads_only_the_minute_tags_and_any_extra(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

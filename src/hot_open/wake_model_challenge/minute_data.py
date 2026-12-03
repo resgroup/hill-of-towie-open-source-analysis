@@ -339,6 +339,8 @@ def minute_df_for_period(  # noqa: PLR0913
     The fastlog is loaded with ``load_period_fl_df`` in blocks of ``MAX_LOAD_DAYS`` days, so a period of months
     fits in memory and gives the same rows as a short one. ``fastlog_dirs`` defaults to the configured filestore.
     The toggle columns need the toggle tag in ``extra_tags``; any other extra tag is loaded but makes no column.
+    The toggle-on and toggle-off flags are always boolean, so they can select rows: they are False where the
+    toggle is not known, as in a block in which a turbine has no toggle data at all.
     A turbine with no power on one of the days raises ``ValueError`` unless ``allow_missing_days``, which leaves
     that turbine's values NaN there. Progress is logged at INFO level, one line per block.
     """
@@ -358,6 +360,9 @@ def minute_df_for_period(  # noqa: PLR0913
         parts.append(block.loc[(block.index >= block_start) & (block.index < block_end_excl)])
     index = pd.date_range(start, end_excl, freq="1min", inclusive="left", name=TIMESTAMP_COL)
     minute_df = pd.concat(parts).reindex(index)
+    for col in minute_df.columns:
+        if col.endswith(("_toggle_on", "_toggle_off")):
+            minute_df[col] = minute_df[col].astype("boolean").fillna(value=False).astype(bool)
     minute_df.attrs[FREE_STREAM_WTG_ATTR] = free_stream_wtg
     return minute_df
 

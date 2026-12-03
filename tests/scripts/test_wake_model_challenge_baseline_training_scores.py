@@ -1,0 +1,77 @@
+from pathlib import Path
+
+import pandas as pd
+import pytest
+
+pytest.importorskip("floris")
+
+from hot_open.wake_model_challenge import minute_data
+from hot_open.wake_model_challenge import truth as truth_module
+from hot_open.wake_model_challenge.minute_data import POWER_COL, WD_COL
+from hot_open.wake_model_challenge.zxtm import HUB_HEIGHT_M, LOS_RANGE_M, SEGMENT_LEVELS
+from scripts.wake_model_challenge_2026.baseline_training_scores import (
+    COPY_UPSTREAM,
+    FLORIS_EXAMPLE,
+    baseline_training_scores,
+    markdown_table,
+)
+from tests.synthetic_fastlog import PAD, one_hz_fl_df
+
+START = pd.Timestamp("2026-02-20 01:00", tz="UTC")
+N_MINUTES = 12
+END_EXCL = START + pd.Timedelta(minutes=N_MINUTES)
+# from the Zenodo turbine metadata
+METADATA = pd.DataFrame(
+    {"Name": ["T03", "T07"], "Latitude": [57.50206973, 57.50513302], "Longitude": [-3.088980479, -3.085850762]}
+)
+
+
+def test_baselines_are_scored_on_the_same_minutes_of_a_training_period(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both baselines must come out with a power and an L-R term on the same scored minutes and blocks.
+
+    T07 makes 600 kW behind T03's 800 kW except in two minutes that are not scored, so copying T03 is out by
+    200 / 800 on every scored minute; its two beams are equal, so its L-R error is the measured L-R.
+    """
+    monkeypatch.setenv("HOT_OPEN_FILESTORE_DIR", str(tmp_path))
+    fl_df = one_hz_fl_df(wtgs=["T03", "T07"], start=START, n_minutes=N_MINUTES)
+    fl_df[("T07", POWER_COL)] = 600.0
+    out_of_window = (fl_df.index >= START + pd.Timedelta(minutes=10)) & (fl_df.index < END_EXCL)
+    fl_df.loc[out_of_window, ("T03", WD_COL)] = 230.0
+    los = pd.DataFrame(
+        {(LOS_RANGE_M, HUB_HEIGHT_M, "Left"): 7.0, (LOS_RANGE_M, HUB_HEIGHT_M, "Right"): 6.0},
+        index=pd.date_range(START - PAD, END_EXCL + PAD, freq="1min", inclusive="left"),
+    )
+    los.columns = los.columns.set_names(SEGMENT_LEVELS)
+    monkeypatch.setattr(minute_data, "load_period_fl_df", lambda *_, **__: fl_df)
+    monkeypatch.setattr(truth_module, "load_zxtm_minute_df", lambda **_: los)
+
+    scores = baseline_training_scores(metadata_df=METADATA, start=START, end_excl=END_EXCL, pair_names=("T03->T07",))
+
+    assert scores["baseline"].tolist() == [COPY_UPSTREAM, FLORIS_EXAMPLE]
+    assert scores["power_minutes"].tolist() == [10, 10]
+    assert scores["lidar_blocks"].tolist() == [1, 1]
+    copy, floris = scores.iloc[0], scores.iloc[1]
+    assert copy["power_rmse"] == pytest.approx(0.25)
+    assert copy["lr_rmse_pct_points"] == pytest.approx(100 * 1.0 / 6.5)
+    assert 0 < floris["power_rmse"] < 1
+    assert floris["lr_rmse_pct_points"] > 0
+    table = markdown_table(scores).splitlines()
+    assert table[2] == "| T03 → T07 | copy upstream | 0.250 | 10 | 15.4 pp | 1 |"
+
+
+def test_markdown_table_leaves_the_lr_cells_empty_for_a_pair_without_lidar() -> None:
+    """Only T03 -> T07 has an L-R term; the other pairs' rows must not print a NaN."""
+    scores = pd.DataFrame(
+        {
+            "pair": ["T11->T14"],
+            "baseline": [COPY_UPSTREAM],
+            "power_rmse": [0.41234],
+            "power_minutes": [10451],
+            "lr_rmse_pct_points": [None],
+            "lidar_blocks": [None],
+        }
+    )
+
+    assert markdown_table(scores).splitlines()[2] == "| T11 → T14 | copy upstream | 0.412 | 10,451 | - | - |"

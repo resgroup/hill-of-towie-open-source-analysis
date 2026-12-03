@@ -439,6 +439,7 @@ score_training(predictions, truth)
   fastlog again (calling `training_truth` as well would, because the cache is keyed by the list of tags):
 
   ```python
+  from hot_open.wake_model_challenge.scoring import score_training_by
   from hot_open.wake_model_challenge.truth import training_truth_from_minutes
 
   pair = PAIRS_BY_NAME["T03->T07"]
@@ -532,6 +533,24 @@ The factor `k` is fitted so the model matches the upstream turbine's own power. 
 anemometer for the upstream turbine, but it does not mean the downstream prediction improves: on the training
 night of 2026-02-20 a fitted `k` made the T07 power error larger than `k` = 1. Check a choice like this with
 `score_training` before relying on it.
+
+[`baseline_training_scores.py`](baseline_training_scores.py) scores this example's method and the copy of the
+upstream turbine with `score_training` on the datapack, January to April 2026, for the three pairs whose
+downstream turbine has 1 Hz power. Both are scored on the same minutes, with `k` fitted per upstream turbine as in
+the example:
+
+| Pair | Baseline | Power RMSE | Scored minutes | L−R RMSE | Scored blocks |
+|---|---|---|---|---|---|
+| T03 → T07 | copy upstream | 0.459 | 5,115 | 42.5 pp | 345 |
+| T03 → T07 | FLORIS example | 0.464 | 5,115 | 22.3 pp | 345 |
+| T11 → T14 | copy upstream | 0.403 | 9,454 | - | - |
+| T11 → T14 | FLORIS example | 0.325 | 9,454 | - | - |
+| T07 → T04 | copy upstream | 0.413 | 1,878 | - | - |
+| T07 → T04 | FLORIS example | 0.311 | 1,878 | - | - |
+
+These are the RMSE terms before they are divided by 0.4 and 20 (pp is percentage points). On T03 → T07 power the
+FLORIS example scores slightly worse than copying the upstream turbine. It is better on the other two pairs and
+on L−R, where the copy has no left-right difference at all.
 
 The other scripts show the model against measurements in the datapack period, on the night of 2026-02-20:
 

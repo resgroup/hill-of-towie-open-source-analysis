@@ -49,7 +49,7 @@ from hot_open.wake_model_challenge.scoring import (
     UPSTREAM_POWER_COL,
     submission_timestamps,
 )
-from tests.synthetic_fastlog import PAD, one_hz_fl_df, unpadded
+from tests.synthetic_fastlog import PAD, one_hz_fl_df, unpadded, write_filestore_with_a_logging_pause
 
 WINDOW_START = pd.Timestamp("2026-02-20 00:00", tz="UTC")
 WTGS = ["T01", "T03", "T07"]
@@ -760,3 +760,28 @@ def test_concat_turbines_keeps_every_second_when_one_turbine_stops_early() -> No
     assert len(actual) == 7_000
     assert actual[("T11", "ActPower_Value")].notna().sum() == 5_000
     assert actual[("T14", "ActPower_Value")].notna().all()
+
+
+def test_minute_df_for_period_is_the_same_whatever_extra_tags_are_loaded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Extra tags must not change the forward-filling, so nor the minute values or the normal-operation flag."""
+    monkeypatch.setenv("HOT_OPEN_CACHE_DIR", str(tmp_path / "cache"))
+    extra_tags = [TOGGLE_COL, "GenState_GenState", "MainSRpm_Value"]
+    write_filestore_with_a_logging_pause(tmp_path / "Filestore", wtg="T03", day="2026-01-05", extra_tags=extra_tags)
+
+    def minute_df(tags: list[str]) -> pd.DataFrame:
+        return minute_df_for_period(
+            ["T03"],
+            free_stream_wtg="T03",
+            start=pd.Timestamp("2026-01-05 00:00", tz="UTC"),
+            end_excl=pd.Timestamp("2026-01-05 02:00", tz="UTC"),
+            fastlog_dirs=[tmp_path / "Filestore"],
+            extra_tags=tags,
+        )
+
+    plain, with_extra_tags = minute_df([]), minute_df(extra_tags)
+
+    assert plain["T03_normal"].sum() > 0
+    assert not plain["T03_normal"].all()
+    pd.testing.assert_frame_equal(with_extra_tags[plain.columns], plain)

@@ -131,7 +131,9 @@ prefix. Log-on-change tags are forward-filled, but not across a pause in logging
 you need the status tags: they always have a value there. The loader caches by turbine and day and not by folder, so
 use a separate cache directory (`HOT_OPEN_CACHE_DIR`) if you ever keep two different copies of the same
 turbine-day. The first load of a turbine-day with every tag takes about a minute; after that it comes from the
-cache. Pass `tags=[...]` to load only the tags you need, which is several times quicker.
+cache. Pass `tags=[...]` to load only the tags you need, which is several times quicker. Power and wind speed are
+always read behind the scenes, because forward-filling stops while they are not logging, so a tag has the same
+values whatever other tags you load it with.
 The cache is also keyed by the list of tags, so loading a turbine-day again with a different list of tags
 (adding the toggle tag, say) reads it from the raw files again.
 

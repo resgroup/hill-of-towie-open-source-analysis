@@ -4,11 +4,11 @@ import pytest
 
 pytest.importorskip("floris")
 
-from floris import FlorisModel
+from floris import FlorisModel, TimeSeries
 
 from hot_open.wake_model_challenge.minute_data import yaw_misalignment
-from hot_open.wake_model_challenge.zxtm import HALF_ANGLE_DEG, HUB_HEIGHT_M
-from scripts.wake_model_challenge_2026.hot_floris import FARM_YAML_PATH, yaw_angles_for
+from hot_open.wake_model_challenge.zxtm import HALF_ANGLE_DEG, HUB_HEIGHT_M, los_magnitude, probe_points
+from scripts.wake_model_challenge_2026.hot_floris import FARM_YAML_PATH, FLORIS_TI_RANGE, yaw_angles_for
 from scripts.wake_model_challenge_2026.zxtm_probes import modelled_los_minutes
 
 
@@ -63,3 +63,51 @@ def test_yawed_upstream_turbine_slows_the_beam_its_wake_deflects_to() -> None:
     for range_m in (126.0, 208.0):
         assert yawed[(range_m, HUB_HEIGHT_M, "Left")] < unyawed[(range_m, HUB_HEIGHT_M, "Left")]
         assert yawed[(range_m, HUB_HEIGHT_M, "Right")] > unyawed[(range_m, HUB_HEIGHT_M, "Right")]
+
+
+def _los_one_floris_run_per_minute(
+    fmodel: FlorisModel, *, df: pd.DataFrame, k: float, yaw: np.ndarray, lidar: int
+) -> pd.DataFrame:
+    """Return the reference: one FLORIS run per minute, sampled at that minute's probes only."""
+    rotor_x, rotor_y = float(fmodel.layout_x[lidar]), float(fmodel.layout_y[lidar])
+    rows = {}
+    for i, (timestamp, row) in enumerate(df.iterrows()):
+        fmodel.set(
+            wind_data=TimeSeries(
+                wind_directions=np.array([row["wd"]]),
+                wind_speeds=np.array([k * max(row["ws_raw"], 0.0)]),
+                turbulence_intensities=np.clip([row["ti"]], *FLORIS_TI_RANGE),
+            ),
+            yaw_angles=yaw[i : i + 1],
+        )
+        points = probe_points(rotor_x=rotor_x, rotor_y=rotor_y, yaw_pos_deg=row["down_yaw_position"])
+        u = fmodel.sample_flow_at_points(points["x"].to_numpy(), points["y"].to_numpy(), points["z"].to_numpy())[0]
+        rows[timestamp] = pd.Series(los_magnitude(u=u, wd_deg=row["wd"], points=points), index=points.index)
+    return pd.concat(rows, axis=1).T.rename_axis(df.index.name)
+
+
+@pytest.mark.parametrize("batch_size", [1, 3, 30])
+def test_batched_minutes_give_the_same_los_as_one_floris_run_per_minute(batch_size: int) -> None:
+    """Batching is only for speed: every minute must keep its own inflow, upstream yaw and probe positions."""
+    fmodel = FlorisModel(FARM_YAML_PATH)
+    fmodel.set(layout_x=[0.0, 400.0], layout_y=[0.0, 0.0])
+    turbine_names = ["up", "down"]
+    df = pd.DataFrame(
+        {
+            "ws_raw": [8.0, 6.5, 11.0, 9.0, -0.5, 7.0, 10.0],
+            "wd": [270.0, 262.0, 275.0, 268.0, 270.0, 281.0, 259.0],
+            "ti": [0.08, 0.01, 0.15, 0.4, 0.1, 0.06, 0.12],
+            "down_yaw_position": [270.0, 265.0, 271.0, 280.0, 270.0, 276.0, 262.0],
+            "up_yaw_misalignment": [0.0, -10.0, 12.0, 5.0, 0.0, -18.0, 3.0],
+        },
+        index=pd.date_range("2026-02-20 01:00", periods=7, freq="1min", tz="UTC", name="timestamp"),
+    )
+    yaw = yaw_angles_for(df=df, turbine_names=turbine_names, wtg="up")
+    expected = _los_one_floris_run_per_minute(fmodel, df=df, k=0.95, yaw=yaw, lidar=1)
+
+    los = modelled_los_minutes(
+        fmodel, turbine_names=turbine_names, df=df, k=0.95, yaw_angles=yaw, lidar_wtg="down", batch_size=batch_size
+    )
+
+    assert expected.nunique().gt(1).all()
+    pd.testing.assert_frame_equal(los, expected, rtol=1e-12, check_freq=False)

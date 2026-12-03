@@ -256,7 +256,8 @@ def concat_turbines(parts: Sequence[pd.DataFrame]) -> pd.DataFrame:
     lengths wrongly (one row every 1,000 s), which would blank almost every second of a period in which one turbine
     stops logging before the other.
     """
-    return pd.concat([part.set_index(pd.DatetimeIndex(part.index, freq=None)) for part in parts], axis=1)
+    no_freq = [part.set_index(pd.DatetimeIndex(part.index, freq=None)) for part in parts]  # type: ignore[arg-type]
+    return pd.concat(no_freq, axis=1)
 
 
 def load_period_fl_df(  # noqa: PLR0913

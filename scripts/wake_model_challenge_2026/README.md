@@ -25,8 +25,8 @@ upstream turbine and the FLORIS example) inside your own submission, as a featur
 | | | | 2026-10-04 00:00 – 04:00 | 240 |
 | | | | 2026-11-14 13:00 – 19:30 | 390 |
 | T11 → T14 | 238° from T14 | 404 m, 4.9 D | 2026-07-30 23:30 – 2026-07-31 07:00 | 450 |
-| | | | 2026-07-31 22:00 – 2026-08-01 10:00 | 720 |
-| | | | 2026-10-15 04:00 – 09:30 | 330 |
+| | | | 2026-09-10 19:00 – 2026-09-11 02:30 | 450 |
+| | | | 2026-10-16 04:30 – 08:30 | 240 |
 | T07 → T08 | 276° from T08 | 501 m, 6.1 D | 2026-10-10 20:00 – 2026-10-11 00:00 | 240 |
 | T07 → T04 | 327° from T04 | 419 m, 5.1 D | 2026-07-18 21:00 – 2026-07-19 00:00 | 180 |
 | | | | 2026-08-20 15:30 – 2026-08-21 00:00 | 510 |
@@ -34,7 +34,7 @@ upstream turbine and the FLORIS example) inside your own submission, as a featur
 "209° from T07" means T03 is on a bearing of 209° from T07, so T07 sits in the centre of T03's
 wake when the wind blows from 209°. These bearings are from the turbine positions only; the direction signals
 can sit a few degrees away from them (see [Things to know about the data](#things-to-know-about-the-data)). D is
-the rotor diameter. That is 3,450 minutes in all, 1,020 of them in the
+the rotor diameter. That is 3,090 minutes in all, 1,020 of them in the
 T03 → T07 pair.
 
 ## Setup
@@ -324,7 +324,7 @@ its FLORIS input files in [`floris_inputs/`](https://github.com/resgroup/hill-of
 ## What to submit
 
 One CSV with the same rows as [`submission_template.csv`](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/src/hot_open/wake_model_challenge/submission_template.csv): one row per
-minute of every period, 3,450 rows.
+minute of every period, 3,090 rows.
 
 | Column | Content |
 |---|---|

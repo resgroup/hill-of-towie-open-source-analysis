@@ -85,31 +85,34 @@ def test_a_periods_days_are_the_days_it_touches_plus_one_either_side() -> None:
     )
 
 
-def test_participant_pack_is_the_upstream_turbines_17_tags_on_29_turbine_days() -> None:
-    """Pins the pack participants were tested on: 12 T03 days, 8 T11 and 9 T07, 17 tags each, 493 files."""
+def test_participant_pack_is_the_upstream_turbines_17_tags_on_32_turbine_days() -> None:
+    """Pins the pack participants were tested on: 12 T03 days, 11 T11 and 9 T07, 17 tags each, 544 files."""
     days = turbine_days(PAIRS, role="upstream")
     files = participant_files()
 
-    assert {wtg: len(wtg_days) for wtg, wtg_days in days.items()} == {"T03": 12, "T11": 8, "T07": 9}
+    assert {wtg: len(wtg_days) for wtg, wtg_days in days.items()} == {"T03": 12, "T11": 11, "T07": 9}
     assert days["T11"] == _days(
         "2026-07-29",
         "2026-07-30",
         "2026-07-31",
         "2026-08-01",
-        "2026-08-02",
-        "2026-10-14",
+        "2026-09-09",
+        "2026-09-10",
+        "2026-09-11",
+        "2026-09-12",
         "2026-10-15",
         "2026-10-16",
+        "2026-10-17",
     )
     assert len(PARTICIPANT_TAGS) == 17
-    assert len(files) == len(set(files)) == 493
+    assert len(files) == len(set(files)) == 544
     assert {file.parts[2] for file in files} == {"2304512", "2304520", "2304516"}
     assert Path("FL/HOT/2304512/2026-09-02/FL2304512_Wtc_TDI_YawPos_Value_2026_09_02.prq") in files
     by_day: dict[Path, set[str]] = {}
     for file in files:
         station, date = file.parts[2], file.parts[3].replace("-", "_")
         by_day.setdefault(file.parent, set()).add(file.name.removeprefix(f"FL{station}_").removesuffix(f"_{date}.prq"))
-    assert len(by_day) == 29
+    assert len(by_day) == 32
     assert all(tags == set(PARTICIPANT_TAGS) for tags in by_day.values())
     assert not any(withheld in file.name for file in files for withheld in WITHHELD_TAGS)
     assert not set(PARTICIPANT_TAGS) & set(WITHHELD_TAGS)

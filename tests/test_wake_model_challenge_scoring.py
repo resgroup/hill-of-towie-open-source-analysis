@@ -46,7 +46,7 @@ from hot_open.wake_model_challenge.scoring import (
     write_submission_template,
 )
 
-N_MINUTES = 3450
+N_MINUTES = 3090
 LIDAR_PAIR = "T03->T07"
 BST = timezone(timedelta(hours=1))
 NEPAL = timezone(timedelta(hours=5, minutes=45))
@@ -105,7 +105,7 @@ def test_pairs_cover_three_upstream_turbines_and_four_downstream_turbines() -> N
 
 
 def test_template_timestamps_are_every_minute_start_of_every_period_end_exclusive() -> None:
-    """3,450 minute starts in time order; each period starts on its start and stops a minute before its end."""
+    """3,090 minute starts in time order; each period starts on its start and stops a minute before its end."""
     timestamps = submission_timestamps()
     pairs = submission_pairs()
 
@@ -119,7 +119,7 @@ def test_template_timestamps_are_every_minute_start_of_every_period_end_exclusiv
         assert end_excl not in timestamps
         assert end_excl - pd.Timedelta(minutes=1) in timestamps
         assert (pairs[(pairs.index >= start) & (pairs.index < end_excl)] == name).all()
-    assert pairs.value_counts().to_dict() == {"T11->T14": 1500, "T03->T07": 1020, "T07->T04": 690, "T07->T08": 240}
+    assert pairs.value_counts().to_dict() == {"T11->T14": 1140, "T03->T07": 1020, "T07->T04": 690, "T07->T08": 240}
 
 
 def test_committed_template_matches_submission_timestamps(tmp_path: Path) -> None:
@@ -321,7 +321,7 @@ def test_perfect_submission_scores_zero() -> None:
         "power_rmse_T03": 0.0,
         "power_minutes_T03": 1020,
         "power_rmse_T11": 0.0,
-        "power_minutes_T11": 1500,
+        "power_minutes_T11": 1140,
         "power_rmse_T07": 0.0,
         "power_minutes_T07": 930,
         "lr_rmse_pct_points": 0.0,

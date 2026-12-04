@@ -60,6 +60,7 @@ STEERING_SECTOR_DEG = (192.0, 224.0)
 WIND_SHEAR = 0.12
 K_BOUNDS = (0.7, 1.3)
 FLORIS_TI_RANGE = (0.03, 0.30)  # the measured TI is clipped to this before it goes to FLORIS
+FLORIS_CHUNK_MINUTES = 2000  # FLORIS holds every minute of a run in memory at once, about 50 kB a minute here
 
 
 def load_hot_floris_model(metadata_df: pd.DataFrame) -> tuple[FlorisModel, list[str]]:
@@ -82,25 +83,32 @@ def run_floris(
     turbulence_intensities: npt.ArrayLike,
     yaw_angles: npt.ArrayLike | None = None,
     index: pd.Index | None = None,
+    chunk_size: int = FLORIS_CHUNK_MINUTES,
 ) -> pd.DataFrame:
     """Run FLORIS and return power in kW, one column per turbine.
 
     ``yaw_angles`` has shape ``(n_times, n_turbines)`` in the FLORIS convention (positive is a
-    counter-clockwise rotor rotation seen from above); all zero if ``None``.
+    counter-clockwise rotor rotation seen from above); all zero if ``None``. FLORIS runs on ``chunk_size`` times
+    at a time, so the memory it needs does not grow with the number of times; the powers are the same as from
+    one run.
     """
-    time_series = TimeSeries(
-        wind_directions=np.asarray(wind_directions, dtype=float),
-        wind_speeds=np.asarray(wind_speeds, dtype=float),
-        turbulence_intensities=np.asarray(turbulence_intensities, dtype=float),
-    )
-    yaw = (
-        np.zeros((time_series.n_findex, len(turbine_names)))
-        if yaw_angles is None
-        else np.asarray(yaw_angles, dtype=float)
-    )
-    fmodel.set(wind_data=time_series, yaw_angles=yaw)
-    fmodel.run()
-    return pd.DataFrame(fmodel.get_turbine_powers() / 1000, index=index, columns=turbine_names)
+    if chunk_size < 1:
+        msg = f"chunk_size must be at least 1, got {chunk_size}"
+        raise ValueError(msg)
+    ws = np.asarray(wind_speeds, dtype=float)
+    wd = np.asarray(wind_directions, dtype=float)
+    ti = np.asarray(turbulence_intensities, dtype=float)
+    yaw = np.zeros((len(ws), len(turbine_names))) if yaw_angles is None else np.asarray(yaw_angles, dtype=float)
+    powers = [np.empty((0, len(turbine_names)))]
+    for start in range(0, len(ws), chunk_size):
+        chunk = slice(start, start + chunk_size)
+        fmodel.set(
+            wind_data=TimeSeries(wind_directions=wd[chunk], wind_speeds=ws[chunk], turbulence_intensities=ti[chunk]),
+            yaw_angles=yaw[chunk],
+        )
+        fmodel.run()
+        powers.append(fmodel.get_turbine_powers() / 1000)
+    return pd.DataFrame(np.concatenate(powers), index=index, columns=turbine_names)
 
 
 def yaw_angles_for(
@@ -123,8 +131,12 @@ def run_floris_minutes(
     df: pd.DataFrame,
     k: float,
     yaw_angles: npt.ArrayLike | None = None,
+    chunk_size: int = FLORIS_CHUNK_MINUTES,
 ) -> pd.DataFrame:
-    """Run FLORIS on the free-stream columns of a minute DataFrame with wind speed scale ``k``."""
+    """Run FLORIS on the free-stream columns of a minute DataFrame with wind speed scale ``k``.
+
+    ``chunk_size`` is as for ``run_floris``.
+    """
     return run_floris(
         fmodel,
         turbine_names=turbine_names,
@@ -133,6 +145,7 @@ def run_floris_minutes(
         turbulence_intensities=df["ti"].clip(*FLORIS_TI_RANGE),
         yaw_angles=yaw_angles,
         index=df.index,
+        chunk_size=chunk_size,
     )
 
 
@@ -144,12 +157,31 @@ def fit_ws_scale(
 ) -> float:
     """Return the wind speed scale ``k`` at which ``modelled_power_fn(k)`` has the same mean as ``measured_power``.
 
-    If there is no such ``k`` within ``bounds``, the bound with the smaller bias is returned with a warning.
+    Minutes with a missing value are left out: those where ``measured_power`` is not finite, or where
+    ``modelled_power_fn`` is not finite at either bound, as FLORIS's power is for a minute with a missing input.
+    ``ValueError`` is raised if that leaves no minute. If there is no such ``k`` within ``bounds``, the bound with
+    the smaller bias is returned with a warning.
     """
-    measured_mean = float(np.mean(np.asarray(measured_power, dtype=float)))
+    measured = np.asarray(measured_power, dtype=float)
+    usable = np.isfinite(measured)
+    for bound in bounds:
+        usable = usable & np.isfinite(np.asarray(modelled_power_fn(bound), dtype=float))
+    if not usable.any():
+        msg = (
+            f"cannot fit the wind speed scale: none of the {len(measured)} minutes has a finite measured power "
+            "and a finite modelled power; check the inputs for missing values"
+        )
+        raise ValueError(msg)
+    if not usable.all():
+        logger.info(
+            "fitting the wind speed scale on %d of %d minutes; the rest have a missing value",
+            usable.sum(),
+            len(measured),
+        )
+    measured_mean = float(np.mean(measured[usable]))
 
     def bias(k: float) -> float:
-        return float(np.mean(modelled_power_fn(k))) - measured_mean
+        return float(np.mean(np.asarray(modelled_power_fn(k), dtype=float)[usable])) - measured_mean
 
     bias_lo, bias_hi = bias(bounds[0]), bias(bounds[1])
     if np.sign(bias_lo) == np.sign(bias_hi):

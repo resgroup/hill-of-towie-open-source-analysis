@@ -18,12 +18,17 @@ env:
 
 jobs:
   lint-and-test-matrix:
-    name: lint-and-test (${{ matrix.python-version }})
+    name: lint-and-test (${{ matrix.python-version }}${{ matrix.pandas == 'latest' && ', latest pandas' || '' }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.10", "3.13"]  # minimum targeted and latest
+        pandas: ["locked"]
+        include:
+          # `pip install hot-open` resolves the newest pandas, not the locked one, so test that too.
+          - python-version: "3.13"
+            pandas: "latest"
 
     steps:
       - uses: actions/checkout@v7
@@ -50,12 +55,21 @@ jobs:
             zenodo-hot-${{ env.HOT_V2_RECORD_ID }}-${{ env.ZENODO_CACHE_VERSION }}-
 
       - name: Lint
+        if: matrix.pandas == 'locked'
         run: |
           uv run poe lint-check
 
       - name: Test
+        if: matrix.pandas == 'locked'
         run: |
           uv run poe test
+
+      - name: Test with the latest pandas
+        if: matrix.pandas == 'latest'
+        run: |
+          uv pip install --upgrade "pandas<4"
+          uv run --no-sync python -c "import pandas; print('pandas', pandas.__version__)"
+          uv run --no-sync pytest ./tests
 
   # Single stable check name for the branch ruleset, independent of the Python matrix.
   lint-and-test:

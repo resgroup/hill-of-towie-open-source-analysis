@@ -59,4 +59,5 @@ def test_extract_data_from_year_zipfile_similar_to_load_hot_10min_data() -> None
         end_dt_excl=pd.Timestamp("2024-09-02", tz="UTC"),
         custom_fields=[WPSBackupFileField(alias=i, field_name=i, table_name="tblSCTurFlag") for i in fields],
     )
-    pd.testing.assert_frame_equal(actual, expected, check_like=True)
+    # the index's time unit differs between pandas 2 and 3, and between the two loaders
+    pd.testing.assert_frame_equal(actual, expected, check_like=True, check_index_type=False)

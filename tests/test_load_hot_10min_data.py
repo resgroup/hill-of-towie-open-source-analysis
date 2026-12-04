@@ -32,4 +32,5 @@ def test_load_hot_10min_data() -> None:
     assert len(actual) == (actual.index.max() - actual.index.min()).total_seconds() / 600 + 1
     assert len(actual.columns) == 3 * 21
     expected = pd.read_parquet(test_data_dir / "test_load_hot_10min_data_expected.parquet")
-    pd.testing.assert_frame_equal(actual, expected, check_freq=False)  # for some reason freq does not read in correctly
+    # freq does not read in correctly, and the index's time unit differs between pandas 2 and 3
+    pd.testing.assert_frame_equal(actual, expected, check_freq=False, check_index_type=False)

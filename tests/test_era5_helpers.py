@@ -160,7 +160,8 @@ class TestBuildEra5Df:
     def test_index_is_utc_datetimeindex(self) -> None:
         fields = ["wind_speed_10m"]
         df = _build_era5_df(_make_mock_response(), fields)
-        assert df.index.dtype == "datetime64[ns, UTC]"
+        assert isinstance(df.index, pd.DatetimeIndex)
+        assert str(df.index.tz) == "UTC"
 
     def test_timestamp_starts_at_expected_value(self) -> None:
         fields = ["wind_speed_10m"]

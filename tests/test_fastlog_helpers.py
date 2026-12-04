@@ -22,6 +22,7 @@ from hot_open.fastlog_helpers import (
     resample_fastlog_tags,
     upsample_and_ffill_stopping_at_nans,
 )
+from tests.synthetic_fastlog import write_filestore_with_a_logging_pause
 
 
 class TestSiemensParks:
@@ -116,6 +117,19 @@ class TestCacheSourceFreshness:
         _call(filestore, cache)  # computes + writes cache (mtime = now > 1000)
         _call(filestore, cache)  # source unchanged -> cache hit
         assert sum(spy_make) == 1
+
+    @pytest.mark.usefixtures("spy_make")
+    def test_per_day_cache_lines_are_debug_not_info(self, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+        """A long load makes one cache write or read per device-day, which must not drown INFO progress lines."""
+        filestore, cache = tmp_path / "fs", tmp_path / "cache"
+        _write_source_file(filestore=filestore, date_str="2024-01-01", mtime=1000.0)
+
+        with caplog.at_level("DEBUG", logger="hot_open.fastlog_helpers"):
+            _call(filestore, cache)  # writes the cache
+            _call(filestore, cache)  # reads it
+
+        logged = [(record.levelname, record.getMessage().split(":")[0]) for record in caplog.records]
+        assert logged == [("DEBUG", "Writing"), ("DEBUG", "Reading")]
 
     def test_newer_source_invalidates_cache(self, tmp_path: Path, spy_make: list[int]) -> None:
         filestore, cache = tmp_path / "fs", tmp_path / "cache"
@@ -1516,6 +1530,18 @@ class TestSubsamplingGrid:
         )
         assert chosen == 100  # not 1000: the slower tag must not set the grid for the faster one
 
+    def test_the_chosen_grid_is_logged_at_debug(self, caplog: pytest.LogCaptureFixture) -> None:
+        """The grid is chosen once per device-day, so its line must stay out of INFO."""
+        with caplog.at_level("DEBUG", logger="hot_open.fastlog_helpers"):
+            flh._resolve_subsampling_timebase_ms(  # noqa: SLF001
+                subsampling_timebase_ms="auto",
+                timebase_s=1,
+                raw_df_dict={"ActPower_Value": _tag_at_interval("ActPower_Value", 100)},
+                busy_tags=("ActPower_Value",),
+            )
+
+        assert [(r.levelname, r.getMessage().split(" grid ")[0]) for r in caplog.records] == [("DEBUG", "sub-sampling")]
+
     def test_auto_is_capped_at_one_second(self) -> None:
         # A slowly logged signal, as an OPC-style source can be. The grid stops at 1s rather than
         # following it out to 12s, so a value's change time is still resolved to within a second.
@@ -1684,7 +1710,7 @@ class TestLoadHotFlDataTags:
             (None, None, None),
             (None, ["x"], [*flh.SIEMENS_TAGS, "x"]),
             (["ActPower_Value", "AcWindSp_AcWindSp"], None, ["ActPower_Value", "AcWindSp_AcWindSp"]),
-            (["ActPower_Value"], ["x"], ["ActPower_Value", "x"]),
+            (["ActPower_Value"], ["x"], ["ActPower_Value", "x", "AcWindSp_AcWindSp"]),  # the gate tags are added
         ],
     )
     def test_tags_passed_to_the_resampler(
@@ -1826,3 +1852,48 @@ class TestMissingFastlogFiles:
             )
 
         assert any("has no fastlog file for 1 of the 1 tag-days" in record.getMessage() for record in caplog.records)
+
+
+class TestLoadHotFlDataForwardFillGate:
+    """A tag has the same values whatever other tags it is loaded with."""
+
+    START = pd.Timestamp("2026-01-05 00:00", tz="UTC")
+    END_EXCL = pd.Timestamp("2026-01-05 02:00", tz="UTC")
+    IN_PAUSE = pd.Timestamp("2026-01-05 00:40", tz="UTC")
+
+    def _load(self, filestore: Path, tags: list[str]) -> pd.DataFrame:
+        fl_df = load_hot_fl_data(
+            data_dir=filestore, wtg_numbers=[3], start_dt=self.START, end_dt_excl=self.END_EXCL, tags=tags
+        )
+        fl_df.columns = fl_df.columns.droplevel(0)
+        return fl_df
+
+    @pytest.fixture
+    def filestore(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        settings._load_env()  # noqa: SLF001  # so a developer's .env can't set the cache back mid-test
+        monkeypatch.setenv("HOT_OPEN_CACHE_DIR", str(tmp_path / "cache"))
+        write_filestore_with_a_logging_pause(tmp_path / "Filestore", wtg="T03", day="2026-01-05")
+        return tmp_path / "Filestore"
+
+    def test_a_status_tag_loaded_alone_is_not_filled_across_a_logging_pause(self, filestore: Path) -> None:
+        alone = self._load(filestore, ["PowerRed_PowerRed"])
+
+        assert list(alone.columns) == ["PowerRed_PowerRed"]
+        assert alone["PowerRed_PowerRed"].loc[self.START + pd.Timedelta(minutes=20)] == 0.0
+        assert np.isnan(alone["PowerRed_PowerRed"].loc[self.IN_PAUSE])
+
+    def test_a_tag_loaded_alone_equals_the_same_tag_from_a_wider_load(self, filestore: Path) -> None:
+        alone = self._load(filestore, ["PowerRed_PowerRed"])
+        with_others = self._load(
+            filestore, ["ActPower_Value", "AcWindSp_AcWindSp", "ActLimit_Power", "PowerRed_PowerRed"]
+        )
+
+        pd.testing.assert_series_equal(
+            alone["PowerRed_PowerRed"], with_others["PowerRed_PowerRed"].reindex(alone.index), check_freq=False
+        )
+
+    def test_a_gate_tag_that_was_asked_for_is_returned(self, filestore: Path) -> None:
+        assert list(self._load(filestore, ["PowerRed_PowerRed", "ActPower_Value"]).columns) == [
+            "PowerRed_PowerRed",
+            "ActPower_Value",
+        ]

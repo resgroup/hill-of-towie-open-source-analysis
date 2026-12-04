@@ -15,7 +15,8 @@ every minute of every period, predict:
   on T07, which looks upwind towards T03's wake.
 
 Any method is welcome: an engineering wake model, CFD, machine learning, a lookup table, or a mix. You may use
-anything in the public datapack to build and tune it.
+anything in the public datapack to build and tune it. You may also use the examples below (the copy of the
+upstream turbine and the FLORIS example) inside your own submission, as a feature or blended with your model, say.
 
 | Pair | Upstream turbine is at | Spacing | Scoring periods (UTC, end exclusive) | Minutes |
 |---|---|---|---|---|
@@ -91,12 +92,12 @@ datapack fastlog. It holds the upstream turbine's files for its own periods: T03
 T03 → T07 days, T11 (2304520) for the T11 → T14 days and T07 (2304516) for the T07 → T08 and T07 → T04 days.
 The station number is the turbine number plus 2304509.
 
-- Each period's days have all 15 turbine tags and two of the DY tags: the consensus wind direction and the
+- The folders hold whole days of the upstream turbine, not just the period: every day a period falls on, the day
+  before and the day after.
+- Each of those days has all 15 turbine tags and two of the DY tags: the consensus wind direction and the
   measured yaw direction.
-- The day before each period is included too. Most tags are logged only when they change, so the previous day is
-  needed to know a tag's value at midnight.
-- The day after each period has three status tags only (`GenState_GenState`, `ActLimit_Power`,
-  `PowerRed_PowerRed`), for the same reason at the other end of the day.
+- The neighbouring days are there because most tags are logged only when they change. The day before is needed to
+  know a tag's value at midnight, and the day after makes a load that runs a few minutes past midnight complete.
 - **The other three DY tags are not included, and the control in the scoring periods is not stated.** The
   toggle, the wake steering offset and the yaw target are left out: the wake does not feel a command, only where
   the nacelle points. Wake steering by the upstream turbine may or may not be on, and if it is on it may be
@@ -130,7 +131,9 @@ prefix. Log-on-change tags are forward-filled, but not across a pause in logging
 you need the status tags: they always have a value there. The loader caches by turbine and day and not by folder, so
 use a separate cache directory (`HOT_OPEN_CACHE_DIR`) if you ever keep two different copies of the same
 turbine-day. The first load of a turbine-day with every tag takes about a minute; after that it comes from the
-cache. Pass `tags=[...]` to load only the tags you need, which is several times quicker.
+cache. Pass `tags=[...]` to load only the tags you need, which is several times quicker. Power and wind speed are
+always read behind the scenes, because forward-filling stops while they are not logging, so a tag has the same
+values whatever other tags you load it with.
 The cache is also keyed by the list of tags, so loading a turbine-day again with a different list of tags
 (adding the toggle tag, say) reads it from the raw files again.
 
@@ -140,10 +143,11 @@ exactly the minute values you will compute for the scoring days. Some turbine-da
 tags (T11 on 2026-03-01, for one): a day like that raises an error unless you pass `allow_missing_days=True`, which
 leaves the turbine's values empty there. `training_truth` and `training_truth_10min` always do that.
 
-**Budget time for the first load.** It takes 10 to 15 seconds per turbine-day, so January to April for one pair
-(two turbines, 120 days) is about an hour; a second run comes from the cache. For T03 → T07, `training_truth` also
-reads the ZXTM, which adds tens of minutes for the four months. Nothing is printed while it runs unless you turn
-on logging, which gives a line per week:
+**Budget time for the first load.** It takes about 5 seconds per turbine-day, so January to April for one pair
+(two turbines, 120 days) is about 20 to 25 minutes; a second run comes from the cache. For T03 → T07,
+`training_truth` also reads the ZXTM, which adds 1 to 3 minutes for the four months. These times are from a
+12-core laptop with a fast disk and depend on the machine and the disk. Nothing is printed while it runs unless
+you turn on logging, which gives a line per week:
 
 ```python
 import logging
@@ -185,9 +189,10 @@ minutes = pair_minute_df(minutes, PAIRS_BY_NAME["T03->T07"])
 `pair_minute_df` renames a pair's two turbines by role instead (`upstream_power_kW`, `downstream_power_kW`,
 `upstream_yaw_misalignment_deg`, …), the names the scoring-day minute table and the truth use, so the features
 you train on have the same columns as the ones you will compute for the scoring days. The free-stream columns
-`ws_raw`, `wd` and `ti` are the same in both. A training table also has the downstream turbine's columns and, if
-you asked for the toggle tag, the toggle columns; the scoring-day table has neither, so leave them out of your
-features.
+`ws_raw`, `wd` and `ti` are the same in both. `pair_minute_df` also adds `upstream_scored`, as in the scoring-day
+table: whether the minute passes the upstream turbine's part of the scored-minute filter. A training table also
+has the downstream turbine's columns and, if you asked for the toggle tag, the toggle columns; the scoring-day
+table has neither, so leave them out of your features.
 
 Three things about the minute values that are easy to miss:
 
@@ -214,11 +219,15 @@ you will compute for the scoring days.
 | `Wtc_TDI_ActPower_Value` | Active power, kW. | yes |
 | `Wtc_TDI_AcWindSp_AcWindSp` | Nacelle anemometer wind speed, m/s. Behind the rotor, so not the free-stream speed. | yes |
 | `Wtc_TDI_AcWindDr_Value` | Wind direction from the turbine's own wind sensor, in the turbine's own north frame, not true north. | yes |
+| `Wtc_TDI_AcWindDr_Source` | Which wind direction sensor is active. Values 1 and 2 occur. | yes |
 | `Wtc_TDI_YawPos_Value` | Yaw position in the turbine's own north frame, not true north. | yes |
+| `Wtc_TDI_YawExec_YawExec` | Yaw drive command, a string: typical values include `Stop`, `YawCW` and `YawCCW`. | yes |
 | `Wtc_TDI_MainSRpm_Value` | Main shaft speed, rpm. | yes |
 | `Wtc_TDI_PitcPosA_Value`, `B`, `C` | Blade pitch angles, degrees. | yes |
 | `computed_core_post_processed_consensus_wind_direction_true_degrees` | The DY controller's estimate of the wind direction at this turbine, drawing on several turbines. Degrees clockwise from true north, direction the wind comes from. | yes |
 | `computed_driver_pre_processed_yaw_direction_true_degrees` | Measured yaw direction (where the rotor faces), true north. | yes |
+| `Wtc_TDI_PowerRef_PowerRef` | Power reference (active power setpoint), kW. | yes |
+| `Wtc_TDI_ReactPwr_Value` | Reactive power, kVAr. | yes |
 | `Wtc_TDI_ActLimit_Power` | Active power limit, kW. 2,300 or more when the turbine is not limited. | yes |
 | `Wtc_TDI_PowerRed_PowerRed` | 1 while the turbine is reducing power, else 0. | yes |
 | `Wtc_TDI_GenState_GenState` | Generator state; `LargeOnGrd` in normal production. Not used by the scorer or by `make_minute_df`. | yes |
@@ -276,7 +285,7 @@ this repository:
 
 | Module | What it gives you |
 |---|---|
-| `scoring` | The pairs, periods and filter constants; `submission_template`, `write_submission`, `read_submission`; `score_training`. |
+| `scoring` | The pairs, periods and filter constants; `submission_template`, `write_submission`, `read_submission`; `score_training`, `score_training_by`, `overall_score`. |
 | `minute_data` | `scoring_minute_df`: one row per submission minute from the scoring-day inputs, with the free-stream inputs, the upstream turbine's power and yaw misalignment (in the same `upstream_…` columns whichever turbine is upstream), and whether the minute passes the upstream part of the scored-minute filter. `lead=` adds up to an hour of minutes before each period, for inputs lagged by the travel time between the turbines. `upstream_minute_df` does the same for any one period, and `minute_df_for_period` builds the minute table for any turbines over a period of any length. |
 | `layout` | `turbine_xy`: turbine positions in metres, true north up; `aligned_wind_direction_and_distance` for a pair. |
 | `zxtm` | `probe_points`: where the ZXTM values are measured, for any wake model to sample, and `probe_points_for_yaws` for many yaw directions (one per minute, say) in one frame; `los_magnitude`; the measured minute means. |
@@ -367,12 +376,15 @@ You predict every minute, but only some are scored. A minute is scored for power
   `ActLimit_Power` less than 50 kW above its power. A missing `PowerRed_PowerRed` or `ActLimit_Power` value counts
   as not limited.
 
-A T03 → T07 minute is scored for the LiDAR as well (LiDAR-scored) when both measured LOS values exist. You can
+A T03 → T07 minute is scored for the LiDAR as well (LiDAR-scored) when it is scored for power and both measured
+LOS values exist. So no minute is scored for anything unless both turbines operate normally. You can
 work out the upstream turbine's part of this from your inputs. The downstream turbine's part and the LiDAR's
 availability you cannot, so the set of scored minutes is not published.
 
 - **Power error**, for each scored minute = (predicted downstream power − measured downstream power) / measured
-  upstream power.
+  upstream power, capped at ±1.0. An error of 1.0 is the upstream turbine's whole output. In a few minutes the
+  downstream turbine makes several times the upstream turbine's power, which no model can predict, and without
+  the cap those minutes would decide the score.
 - **L−R error**, for each 10-minute block (from :00, :10, …) with at least 5 LiDAR-scored minutes. Your L and R
   predictions are each averaged over the block's LiDAR-scored minutes, and so are the measured L and R. From each
   pair of means, **L−R** = 100 × (|L| − |R|) / ((|L| + |R|) / 2), the left-right difference in percent (LOS
@@ -429,6 +441,7 @@ score_training(predictions, truth)
   fastlog again (calling `training_truth` as well would, because the cache is keyed by the list of tags):
 
   ```python
+  from hot_open.wake_model_challenge.scoring import score_training_by
   from hot_open.wake_model_challenge.truth import training_truth_from_minutes
 
   pair = PAIRS_BY_NAME["T03->T07"]
@@ -436,9 +449,20 @@ score_training(predictions, truth)
                                                 extra_tags=[TOGGLE_COL], allow_missing_days=True), pair)
   truth = training_truth_from_minutes(minutes, pair)
   toggle_on = minutes["upstream_toggle_on"]
-  score_training(predictions[toggle_on], truth[toggle_on])
+  score_training(predictions[toggle_on], truth[toggle_on])  # the toggle-on minutes alone
+  score_training_by(predictions, truth, toggle_on)  # {True: terms, False: terms}
   ```
+
+  `score_training_by` (also in `scoring`) scores each group of minutes on its own and returns the terms per label.
+  The labels can be anything with one value per row of the truth: a flag, the month, a wind speed bin. `False`
+  above is every minute that is not toggle-on throughout, mixed minutes included; `upstream_toggle_off` marks the
+  minutes that are toggle-off throughout.
+- If you already have the ZXTM minute means from `zxtm.load_zxtm_minute_df`, pass them as `los_minutes=` and
+  `training_truth_from_minutes` reads nothing at all. `training_truth_10min` likewise takes a minute table you
+  have already loaded as `minute_df=`.
 - It returns the terms only, not an overall score, because a training period does not have all four terms.
+  `overall_score(terms)` gives the score formula above from terms that do hold all four, one power term per
+  upstream turbine and the L−R term, and raises an error naming the missing one otherwise.
 - For a power-only model, leave out the LOS columns (or leave them empty): only the power terms are scored.
 - `training_truth` only builds truth for the datapack period.
 
@@ -456,6 +480,9 @@ score_training(predictions, truth)
   period, and its calibration may differ from the open data, so a model that only reproduces the datapack's
   toggle-on behaviour may not carry over. A model of how the wake responds to where the upstream turbine's nacelle
   points should. Downstream turbines do not steer in their pairs' periods.
+- **Nacelle anemometers can change.** A turbine's nacelle anemometer is not necessarily stable over time: its
+  calibration or the transfer function applied to it can change. The relation between a turbine's nacelle wind
+  speed and its power in the scoring periods may differ from the datapack's, so do not rely on it being the same.
 - **Season.** The datapack fastlog covers January to April; the scoring periods are July to November, and several
   are at night.
 
@@ -480,8 +507,8 @@ submission["zxtm_126m_right_los_ms"] = minutes["ws_raw"].fillna(0.0)
 write_submission(submission, Path("submission.csv"))  # validates, then writes
 ```
 
-A minute with no upstream data is never scored, so any finite value will do there. The first run takes a minute or
-two to read the scoring-day inputs.
+A minute with no upstream data is never scored, so any finite value will do there. The first run takes about 20
+seconds to read the scoring-day inputs, depending on the machine and the disk.
 
 ## Worked example: FLORIS
 
@@ -501,12 +528,31 @@ uv run python -m scripts.wake_model_challenge_2026.example_submission --fastlog-
 It needs a clone of the repository: run it from the repository root. Add any other packages your own method needs
 with `uv pip install`.
 
-It writes `submission.csv` to the output directory (`HOT_OPEN_OUTPUT_DIR`) and takes a few minutes.
+It writes `example_submission/submission.csv` under the output directory (`HOT_OPEN_OUTPUT_DIR`), or the file
+given with `--out`, and takes about 4 minutes, depending on the machine and the disk.
 
 The factor `k` is fitted so the model matches the upstream turbine's own power. That corrects the nacelle
 anemometer for the upstream turbine, but it does not mean the downstream prediction improves: on the training
 night of 2026-02-20 a fitted `k` made the T07 power error larger than `k` = 1. Check a choice like this with
 `score_training` before relying on it.
+
+[`baseline_training_scores.py`](baseline_training_scores.py) scores this example's method and the copy of the
+upstream turbine with `score_training` on the datapack, January to April 2026, for the three pairs whose
+downstream turbine has 1 Hz power. Both are scored on the same minutes, with `k` fitted per upstream turbine as in
+the example:
+
+| Pair | Baseline | Power RMSE | Scored minutes | L−R RMSE | Scored blocks |
+|---|---|---|---|---|---|
+| T03 → T07 | copy upstream | 0.459 | 5,115 | 42.5 pp | 345 |
+| T03 → T07 | FLORIS example | 0.464 | 5,115 | 22.3 pp | 345 |
+| T11 → T14 | copy upstream | 0.411 | 10,469 | - | - |
+| T11 → T14 | FLORIS example | 0.325 | 10,469 | - | - |
+| T07 → T04 | copy upstream | 0.413 | 1,878 | - | - |
+| T07 → T04 | FLORIS example | 0.311 | 1,878 | - | - |
+
+These are the RMSE terms before they are divided by 0.4 and 20 (pp is percentage points). On T03 → T07 power the
+FLORIS example scores slightly worse than copying the upstream turbine. It is better on the other two pairs and
+on L−R, where the copy has no left-right difference at all.
 
 The other scripts show the model against measurements in the datapack period, on the night of 2026-02-20:
 

@@ -49,7 +49,7 @@ from hot_open.wake_model_challenge.scoring import (
     UPSTREAM_POWER_COL,
     submission_timestamps,
 )
-from tests.synthetic_fastlog import PAD, one_hz_fl_df, unpadded
+from tests.synthetic_fastlog import PAD, one_hz_fl_df, unpadded, write_filestore_with_a_logging_pause
 
 WINDOW_START = pd.Timestamp("2026-02-20 00:00", tz="UTC")
 WTGS = ["T01", "T03", "T07"]
@@ -328,6 +328,55 @@ def test_pair_minute_df_names_a_training_table_like_the_scoring_inputs_and_truth
     assert not any(col.startswith(("T03_", "T07_")) for col in renamed.columns)
 
 
+def test_pair_minute_df_flags_training_minutes_as_the_scoring_day_table_does(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A training table must carry the upstream filter flag the scoring-day table has, computed the same way."""
+    pair = PAIRS_BY_NAME["T03->T07"]
+    start = WINDOW_START + pd.Timedelta(hours=1)
+    end_excl = start + pd.Timedelta(minutes=6)
+    fl_df = one_hz_fl_df(wtgs=["T03", "T07"], start=start, n_minutes=6)
+
+    def minute(n: int) -> slice:
+        return slice(start + pd.Timedelta(minutes=n), start + pd.Timedelta(minutes=n, seconds=59))
+
+    fl_df.loc[minute(1), ("T03", WD_COL)] = 230.0
+    fl_df.loc[minute(2), ("T03", WS_COL)] = 13.0
+    fl_df.loc[minute(3), ("T03", POWER_RED_COL)] = 1.0
+    fl_df.loc[minute(4), ("T03", POWER_COL)] = 100.0
+    fl_df.loc[minute(5), ("T07", POWER_RED_COL)] = 1.0  # the downstream turbine is not part of the upstream filter
+    monkeypatch.setattr(minute_data, "load_period_fl_df", lambda wtgs, **_: fl_df[list(wtgs)])
+
+    training = pair_minute_df(
+        minute_df_for_period(
+            ["T03", "T07"], free_stream_wtg="T03", start=start, end_excl=end_excl, fastlog_dirs=[tmp_path]
+        ),
+        pair,
+    )
+    scoring_day = upstream_minute_df(pair, start=start, end_excl=end_excl, fastlog_dirs=[tmp_path])
+
+    assert training[UPSTREAM_SCORED_COL].tolist() == [True, False, False, False, False, True]
+    pd.testing.assert_series_equal(training[UPSTREAM_SCORED_COL], scoring_day[UPSTREAM_SCORED_COL])
+    pd.testing.assert_series_equal(pair_minute_df(training, pair)[UPSTREAM_SCORED_COL], training[UPSTREAM_SCORED_COL])
+    without_attrs = training.drop(columns=UPSTREAM_SCORED_COL)
+    without_attrs.attrs = {}
+    pd.testing.assert_series_equal(
+        pair_minute_df(without_attrs, pair)[UPSTREAM_SCORED_COL], training[UPSTREAM_SCORED_COL]
+    )
+
+
+def test_pair_minute_df_leaves_out_the_upstream_flag_when_it_cannot_be_the_scoring_day_one() -> None:
+    """The flag needs the upstream turbine's own direction and wind speed, so no flag is better than a wrong one."""
+    pair = PAIRS_BY_NAME["T03->T07"]
+    fl_df = one_hz_fl_df(wtgs=["T01", "T03", "T07"], start=WINDOW_START, n_minutes=3)
+
+    other_free_stream = make_minute_df(fl_df, free_stream_wtg="T01", wtgs=["T03", "T07"])
+    no_upstream = make_minute_df(fl_df, free_stream_wtg="T03", wtgs=["T07"])
+
+    assert UPSTREAM_SCORED_COL not in pair_minute_df(other_free_stream, pair).columns
+    assert UPSTREAM_SCORED_COL not in pair_minute_df(no_upstream, pair).columns
+
+
 def test_scoring_minute_df_lead_adds_minutes_before_each_period(monkeypatch: pytest.MonkeyPatch) -> None:
     """Lagged inputs need minutes before each period; selecting IN_PERIOD_COL must give the template rows back."""
 
@@ -442,6 +491,33 @@ def test_minute_df_for_period_gives_the_same_rows_whatever_the_block_size(
     assert one_block.index.name == TIMESTAMP_COL
     pd.testing.assert_frame_equal(one_block, two_blocks)
     assert one_block[["ws_raw", "wd", "ti", "T07_power"]].notna().all(axis=None)
+
+
+def test_toggle_flags_stay_boolean_when_a_block_has_no_toggle_data(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``predictions[minutes["upstream_toggle_on"]]`` must work, so a block without the tag gives False, not NaN."""
+    start = pd.Timestamp("2026-02-19 23:58", tz="UTC")
+    end_excl = pd.Timestamp("2026-02-20 00:02", tz="UTC")
+    midnight = pd.Timestamp("2026-02-20", tz="UTC")
+
+    def fake_load(wtgs: list[str], *, start: pd.Timestamp, end_excl: pd.Timestamp, **_: object) -> pd.DataFrame:
+        fl_df = one_hz_fl_df(wtgs=wtgs, start=start, n_minutes=int((end_excl - start) / pd.Timedelta(minutes=1)))
+        fl_df[("T03", TOGGLE_COL)] = 1.0
+        return fl_df.drop(columns=[("T03", TOGGLE_COL)]) if start >= midnight else fl_df
+
+    monkeypatch.setattr(minute_data, "load_period_fl_df", fake_load)
+    monkeypatch.setattr(minute_data, "day_blocks", lambda s, e: day_blocks(s, e, max_days=1))
+
+    minutes = pair_minute_df(
+        minute_df_for_period(["T03"], free_stream_wtg="T03", start=start, end_excl=end_excl, extra_tags=[TOGGLE_COL]),
+        PAIRS_BY_NAME["T03->T07"],
+    )
+
+    assert minutes["upstream_toggle_on"].dtype == bool
+    assert minutes["upstream_toggle_off"].dtype == bool
+    assert minutes["upstream_toggle_on"].tolist() == [True, True, False, False]
+    assert not minutes["upstream_toggle_off"].any()
+    assert len(minutes[minutes["upstream_toggle_on"]]) == 2
+    assert minutes["upstream_toggle_mean"].isna().tolist() == [False, False, True, True]
 
 
 def test_load_period_fl_df_loads_only_the_minute_tags_and_any_extra(
@@ -670,3 +746,42 @@ def test_load_hot_fl_data_returns_an_empty_frame_for_a_turbine_with_no_files(
     )
 
     assert fl_df.empty
+
+
+def test_concat_turbines_keeps_every_second_when_one_turbine_stops_early() -> None:
+    """Under pandas 2 a plain concat of two regular microsecond indexes of different lengths drops most rows."""
+
+    def one_turbine(wtg: str, seconds: int) -> pd.DataFrame:
+        index = pd.date_range("2026-02-11", periods=seconds, freq="1s", tz="UTC", unit="us", name="timestamp")
+        return pd.DataFrame({(wtg, "ActPower_Value"): 1.0}, index=index)
+
+    actual = minute_data.concat_turbines([one_turbine("T11", 5_000), one_turbine("T14", 7_000)])
+
+    assert len(actual) == 7_000
+    assert actual[("T11", "ActPower_Value")].notna().sum() == 5_000
+    assert actual[("T14", "ActPower_Value")].notna().all()
+
+
+def test_minute_df_for_period_is_the_same_whatever_extra_tags_are_loaded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Extra tags must not change the forward-filling, so nor the minute values or the normal-operation flag."""
+    monkeypatch.setenv("HOT_OPEN_CACHE_DIR", str(tmp_path / "cache"))
+    extra_tags = [TOGGLE_COL, "GenState_GenState", "MainSRpm_Value"]
+    write_filestore_with_a_logging_pause(tmp_path / "Filestore", wtg="T03", day="2026-01-05", extra_tags=extra_tags)
+
+    def minute_df(tags: list[str]) -> pd.DataFrame:
+        return minute_df_for_period(
+            ["T03"],
+            free_stream_wtg="T03",
+            start=pd.Timestamp("2026-01-05 00:00", tz="UTC"),
+            end_excl=pd.Timestamp("2026-01-05 02:00", tz="UTC"),
+            fastlog_dirs=[tmp_path / "Filestore"],
+            extra_tags=tags,
+        )
+
+    plain, with_extra_tags = minute_df([]), minute_df(extra_tags)
+
+    assert plain["T03_normal"].sum() > 0
+    assert not plain["T03_normal"].all()
+    pd.testing.assert_frame_equal(with_extra_tags[plain.columns], plain)

@@ -214,6 +214,7 @@ class TestReadParquet:
         monkeypatch.setattr(pd.io.parquet, "get_handle", refuse)
         return path
 
+    @pytest.mark.skipif(int(pd.__version__.split(".")[0]) >= 3, reason="pandas 3 reads parquet without get_handle")
     def test_plain_pandas_opens_a_python_handle(self, path_with_handles_refused: Path) -> None:
         """Guards the test below: if pandas stops using handles, the fixture checks nothing."""
         with pytest.raises(AssertionError, match="Python handle"):

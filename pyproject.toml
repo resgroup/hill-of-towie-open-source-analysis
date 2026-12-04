@@ -1,6 +1,6 @@
 [project]
 name = "hot_open"
-version = "0.4.1"
+version = "0.5.0"
 description = "Project for open analysis of the Hill of Towie SCADA open source dataset"
 authors = [
     { name = "Alex Clerc", email = "alex.clerc@res-group.com" }
@@ -25,7 +25,7 @@ dependencies = [
     "tqdm>=4.68.1",
     "python-dotenv>=1.1.0",
     "res-wind-up>=0.4.10,<1",
-    "pandas>=2.3.3",
+    "pandas>=2.3.3,<4",
     "openmeteo-requests>=1.4.0",
     "requests-cache>=1.2.1",
     "retry-requests>=2.0.0",

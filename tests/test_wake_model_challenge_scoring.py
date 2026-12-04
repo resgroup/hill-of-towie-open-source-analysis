@@ -11,6 +11,7 @@ from hot_open.wake_model_challenge.scoring import (
     LEFT_LOS_COL,
     LOS_COLS,
     LR_NORMALISER_PCT,
+    MAX_ABS_POWER_ERROR,
     MIN_LIDAR_MINUTES_PER_BLOCK,
     MIN_UPSTREAM_POWER_KW,
     PAIR_COL,
@@ -31,9 +32,11 @@ from hot_open.wake_model_challenge.scoring import (
     VALUE_COLS,
     WS_RANGE_MS,
     lidar_block_means,
+    overall_score,
     read_submission,
     score_submission,
     score_training,
+    score_training_by,
     scored_minutes,
     submission_pairs,
     submission_template,
@@ -497,6 +500,124 @@ def test_power_error_is_relative_to_measured_upstream_power() -> None:
     assert result["power_rmse_T03"] == pytest.approx(0.1)
 
 
+@pytest.mark.parametrize("sign", [1, -1])
+def test_power_error_is_capped_at_the_upstream_turbines_whole_output(sign: int) -> None:
+    """A minute the downstream turbine out-produces the upstream one many times over must not decide the score."""
+    truth = _truth()
+    t11 = truth.index[truth[PAIR_COL].eq("T11->T14")]
+    values = _values(truth)
+    values.loc[t11[0], DOWNSTREAM_POWER_COL] += sign * 5000.0  # an error of 5 before the cap
+    values.loc[t11[1], DOWNSTREAM_POWER_COL] += sign * 500.0  # 0.5: under the cap, unchanged
+
+    result = score_submission(validate_submission(_submission_csv_df(values)), truth)
+
+    assert MAX_ABS_POWER_ERROR == 1.0
+    assert result["power_rmse_T11"] == pytest.approx(np.sqrt((1.0**2 + 0.5**2) / len(t11)))
+    assert result["power_rmse_T03"] == 0.0
+
+
+def test_power_error_cap_applies_to_training_scores_too() -> None:
+    """Training scores must be capped as the real score is, or they would not be comparable."""
+    truth = _training_truth()
+    predictions = _training_predictions(truth)
+    predictions.loc[truth.index[0], DOWNSTREAM_POWER_COL] = 700.0 + 3000.0
+
+    terms = score_training(predictions, truth)
+
+    assert terms["power_rmse_T03"] == pytest.approx(np.sqrt((1.0**2 + 9 * 0.1**2) / 10))
+
+
+def test_lr_error_is_not_capped() -> None:
+    """Only the power error is capped; a large L-R error counts in full."""
+    truth = _training_truth()
+    predictions = _training_predictions(truth).assign(**{LEFT_LOS_COL: 1.0, RIGHT_LOS_COL: 19.0})
+
+    terms = score_training(predictions, truth)
+
+    assert terms["lr_rmse_pct_points"] == pytest.approx(180.0 + 20.0)
+
+
+def test_overall_score_is_the_score_of_score_submission() -> None:
+    """There is one formula: the helper on the terms must give the score the scorer reports."""
+    truth = _truth()
+    values = _values(truth)
+    values[DOWNSTREAM_POWER_COL] += 100.0
+    values[LEFT_LOS_COL] += 1.0
+    result = score_submission(validate_submission(_submission_csv_df(values)), truth)
+    terms = {name: value for name, value in result.items() if name != "score"}
+
+    assert overall_score(terms) == result["score"]
+    assert result["score"] == pytest.approx(
+        0.25 * 3 * 0.1 / POWER_NORMALISER + 0.25 * result["lr_rmse_pct_points"] / LR_NORMALISER_PCT
+    )
+
+
+@pytest.mark.parametrize(
+    ("missing", "message"), [("power_rmse_T11", "no scored power minutes for T11"), ("lr_rmse_pct_points", "LiDAR")]
+)
+def test_overall_score_names_a_missing_term(missing: str, message: str) -> None:
+    """A training period rarely has all four terms; the error must say which one is not there."""
+    terms = {"power_rmse_T03": 0.1, "power_rmse_T11": 0.1, "power_rmse_T07": 0.1, "lr_rmse_pct_points": 10.0}
+    del terms[missing]
+
+    with pytest.raises(ValueError, match=message):
+        overall_score(terms)
+
+
+@pytest.mark.parametrize("as_series", [True, False])
+def test_score_training_by_scores_each_group_on_its_own_minutes(*, as_series: bool) -> None:
+    """A toggle split must give what scoring each subset separately gives, block rule included."""
+    truth = _training_truth()
+    predictions = _training_predictions(truth)
+    predictions.loc[truth.index[:6], DOWNSTREAM_POWER_COL] = 900.0
+    toggle_on = pd.Series([True] * 6 + [False] * 4, index=truth.index)
+
+    groups = score_training_by(predictions, truth, toggle_on if as_series else toggle_on.to_numpy())
+
+    assert groups == {
+        True: score_training(predictions[toggle_on], truth[toggle_on]),
+        False: score_training(predictions[~toggle_on], truth[~toggle_on]),
+    }
+    assert groups[True]["power_rmse_T03"] == pytest.approx(0.2)
+    assert groups[True]["lidar_blocks"] == 1
+    assert groups[False] == {"power_rmse_T03": pytest.approx(0.1), "power_minutes_T03": 4}  # too few for a block
+
+
+def test_score_training_by_leaves_out_unlabelled_minutes_and_groups_with_nothing_scored() -> None:
+    """A label may be missing, and a group may have no scored minute; neither is an error."""
+    truth = _training_truth()
+    truth.loc[truth.index[8:], UPSTREAM_NORMAL_COL] = False
+    labels = pd.Series(["a"] * 4 + [None] * 4 + ["b"] * 2, index=truth.index)
+
+    groups = score_training_by(_training_predictions(truth), truth, labels)
+
+    assert list(groups) == ["a"]
+    assert groups["a"]["power_minutes_T03"] == 4
+
+
+def test_score_training_by_takes_labels_of_different_types_in_first_seen_order() -> None:
+    """Labels need not be orderable against each other."""
+    truth = _training_truth()
+    labels = pd.Series(["on"] * 4 + [1] * 6, index=truth.index, dtype=object)
+
+    groups = score_training_by(_training_predictions(truth), truth, labels)
+
+    assert list(groups) == ["on", 1]
+
+
+def test_score_training_by_needs_a_label_for_every_truth_row() -> None:
+    """Labels that do not line up with the truth must fail, not score the wrong minutes."""
+    truth = _training_truth()
+    predictions = _training_predictions(truth)
+
+    with pytest.raises(ValueError, match="by has 3 labels for 10 truth rows"):
+        score_training_by(predictions, truth, [True, False, True])
+    with pytest.raises(ValueError, match="by is missing 1 truth timestamps"):
+        score_training_by(predictions, truth, pd.Series(data=True, index=truth.index[1:]))
+    with pytest.raises(ValueError, match="no scored minutes"):
+        score_training_by(predictions, truth, pd.Series(np.nan, index=truth.index))
+
+
 def test_score_needs_truth_for_every_submission_minute() -> None:
     """A truth file that doesn't cover the submission is an organiser error, not an unscored minute."""
     with pytest.raises(ValueError, match="truth is missing"):
@@ -677,3 +798,18 @@ def test_write_submission_rejects_an_incomplete_submission(tmp_path: Path) -> No
         write_submission(submission, path)
 
     assert not path.exists()
+
+
+@pytest.mark.parametrize("as_series", [True, False])
+def test_score_training_by_rejects_duplicated_truth_timestamps_across_groups(*, as_series: bool) -> None:
+    """A minute in the truth twice must fail as in ``score_training``, not be scored once in each group."""
+    truth = _training_truth()
+    truth = pd.concat([truth, truth.iloc[[0]]])
+    labels = [True] * 10 + [False]
+
+    with pytest.raises(ValueError, match="truth have duplicated timestamps"):
+        score_training_by(
+            _training_predictions(truth.iloc[:10]),
+            truth,
+            pd.Series(labels, index=truth.index) if as_series else labels,
+        )

@@ -24,7 +24,7 @@ def _cached(name: str, build: Callable[[], pd.DataFrame], **key: object) -> pd.D
     cache_path = get_cache_dir() / "unpack_scada_data" / f"{name}_{create_consistent_hash(**key)}.parquet"
     if not cache_path.is_file():
         write_parquet_atomic(build(), cache_path)
-    logger.info("Reading: %s", cache_path)
+    logger.debug("Reading: %s", cache_path)
     return read_parquet(cache_path)
 
 

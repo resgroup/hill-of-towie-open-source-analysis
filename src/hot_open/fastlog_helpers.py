@@ -41,6 +41,8 @@ SIEMENS_TAGS = [
     "YawPos_Value",
 ]
 
+# The tags whose logging gates the forward-filling of every other tag; ``resample_fastlog_tags`` calls them busy.
+FFILL_GATE_TAGS = ("ActPower_Value", "AcWindSp_AcWindSp")
 
 SIEMENS_PARKS = {"HOT"}
 
@@ -73,10 +75,10 @@ def load_hot_fl_data(  # noqa: PLR0913
     Returns a wide-format DataFrame with a MultiIndex column (turbine_name, tag). Only the configured
     filestore (``get_filestore_dir()``) is downloaded from Zenodo when it has no data.
 
-    ``tags`` loads only those tags instead of the default turbine tags, which is several times quicker;
-    ``extra_tags`` are added to either. Log-on-change tags are forward-filled only while power or wind
-    speed is logging, so keep ``ActPower_Value`` and ``AcWindSp_AcWindSp`` among ``tags`` to get the
-    same values as a full load.
+    ``tags`` loads only those tags instead of the default turbine tags, which is quicker; ``extra_tags``
+    are added to either. Log-on-change tags are forward-filled only while power or wind speed is logging,
+    so ``FFILL_GATE_TAGS`` (power and wind speed) are always read as well, and left out of the result
+    unless asked for: a tag has the same values whatever other tags it is loaded with.
     """
     filestore_dir = get_filestore_dir()
     if not (data_dir / "FL").exists():
@@ -97,8 +99,11 @@ def load_hot_fl_data(  # noqa: PLR0913
             raise FileNotFoundError(msg)
     park_id = "HOT"
     tags_to_load: list[str] | None
+    gate_tags_added: list[str] = []
     if tags is not None:
         tags_to_load = [*tags, *(extra_tags or [])]
+        gate_tags_added = [tag for tag in FFILL_GATE_TAGS if tag not in tags_to_load]
+        tags_to_load += gate_tags_added
     elif extra_tags is not None:
         tags_to_load = [*_get_tag_list_from_park_id(park_id), *extra_tags]
     else:
@@ -113,6 +118,9 @@ def load_hot_fl_data(  # noqa: PLR0913
         cache_dir=get_cache_dir(),
         filestore_dir=data_dir,
     )
+    if gate_tags_added and not fl_df.empty:
+        fl_df = fl_df.loc[:, ~fl_df.columns.get_level_values(1).isin(gate_tags_added)]
+        fl_df.columns = fl_df.columns.remove_unused_levels()  # type:ignore[attr-defined]
     if use_turbine_names:
         cols = fl_df.columns
         fl_df.columns = cols.set_levels(  # type:ignore[attr-defined]
@@ -308,7 +316,7 @@ def _get_resampled_one_chunk_cached(  # noqa: PLR0913
             # A freshly written parquet's mtime is later than every source file read to build it,
             # so an unchanged chunk stays a hit; a backfilled one (newer source mtime) recomputes.
             if source_mtime is None or cache_path.stat().st_mtime >= source_mtime:
-                logger.info("Reading: %s", cache_path)
+                logger.debug("Reading: %s", cache_path)
                 return read_parquet(cache_path)
             logger.info("Cache stale (source newer than cache); recomputing: %s", cache_path)
 
@@ -321,7 +329,7 @@ def _get_resampled_one_chunk_cached(  # noqa: PLR0913
     )
     if cache_dir is not None and not result_df.empty:
         try:
-            logger.info("Writing: %s", cache_path)
+            logger.debug("Writing: %s", cache_path)
             write_parquet_atomic(result_df, cache_path)
         except ArrowInvalid as e:
             msg = f"Error saving resampled data to cache at {cache_path}: {e}"
@@ -842,8 +850,7 @@ def _resolve_subsampling_timebase_ms(
         ceiling = min(_MAX_AUTO_SUBSAMPLING_MS, timebase_s * 1000 // _MIN_UPSAMPLING_FACTOR)
         allowed = [x for x in _ALLOWED_SUBSAMPLING_MS if x <= min(fastest_ms, ceiling)]
         chosen = max(allowed) if allowed else min(_ALLOWED_SUBSAMPLING_MS)
-        msg = f"sub-sampling grid {chosen}ms from a fastest busy-tag interval of {fastest_ms:.0f}ms"
-        logger.info(msg)
+        logger.debug("sub-sampling grid %dms from a fastest busy-tag interval of %.0fms", chosen, fastest_ms)
         return chosen
     if not isinstance(subsampling_timebase_ms, int) or isinstance(subsampling_timebase_ms, bool):
         msg = f"subsampling_timebase_ms must be an int or 'auto', got {subsampling_timebase_ms!r}"

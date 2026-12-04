@@ -76,6 +76,77 @@ def test_fit_ws_scale_recovers_known_factor() -> None:
     assert k == pytest.approx(true_k, abs=1e-3)
 
 
+def test_fit_ws_scale_ignores_minutes_with_a_missing_value() -> None:
+    """A gap in the measured power or in a model input must not stop the fit or change its answer."""
+    rng = np.random.default_rng(0)
+    ws_raw = rng.uniform(4, 12, size=200)
+
+    def power_curve(ws: np.ndarray) -> np.ndarray:
+        return np.clip(2300 * ((ws - 3) / 9) ** 3, 0, 2300)
+
+    true_k = 0.93
+    measured = power_curve(true_k * ws_raw)
+    # where a value is missing, the other one is far from the truth, so using it would move the fit
+    measured_with_gaps = np.where(np.arange(200) < 20, np.nan, measured)
+    ws_with_gaps = np.where(np.arange(200) >= 180, np.nan, ws_raw)
+    ws_with_gaps[:20] = 25.0
+    measured_with_gaps[180:] = 0.0
+
+    k = fit_ws_scale(modelled_power_fn=lambda k: power_curve(k * ws_with_gaps), measured_power=measured_with_gaps)
+
+    assert k == pytest.approx(true_k, abs=1e-3)
+
+
+@pytest.mark.parametrize("n_minutes", [0, 5])
+def test_fit_ws_scale_raises_when_no_minute_is_usable(n_minutes: int) -> None:
+    """With nothing to fit on, the error must say so, not report a NaN from the root finder."""
+    with pytest.raises(ValueError, match=f"none of the {n_minutes} minutes"):
+        fit_ws_scale(
+            modelled_power_fn=lambda k: np.full(n_minutes, k * 1000.0), measured_power=np.full(n_minutes, np.nan)
+        )
+
+
+def test_run_floris_in_chunks_gives_the_powers_of_one_run() -> None:
+    """Chunking bounds FLORIS's memory on long inputs; it must not change a power or the order of the rows."""
+    fmodel, turbine_names = load_hot_floris_model(_t03_t07_metadata())
+    n = 7
+    rng = np.random.default_rng(1)
+    yaw = rng.uniform(-15, 15, (n, 2))
+
+    def run(*, chunk_size: int, yaw_angles: np.ndarray | None = yaw) -> pd.DataFrame:
+        return run_floris(
+            fmodel,
+            turbine_names=turbine_names,
+            wind_speeds=np.linspace(4, 14, n),
+            wind_directions=np.linspace(195, 225, n),
+            turbulence_intensities=np.linspace(0.04, 0.2, n),
+            yaw_angles=yaw_angles,
+            index=pd.date_range("2026-02-20", periods=n, freq="1min", tz="UTC"),
+            chunk_size=chunk_size,
+        )
+
+    one_run = run(chunk_size=n)
+
+    chunked = run(chunk_size=3)
+    unyawed = run(chunk_size=3, yaw_angles=None)
+
+    assert one_run["T03"].nunique() == n
+    pd.testing.assert_frame_equal(chunked, one_run, rtol=1e-12)
+    assert (unyawed["T03"] > one_run["T03"]).all()
+
+
+def test_run_floris_with_no_minutes_returns_an_empty_frame() -> None:
+    """No minutes is not an error: a filter that keeps nothing gives a frame with no rows."""
+    fmodel, turbine_names = load_hot_floris_model(_t03_t07_metadata())
+
+    power = run_floris(
+        fmodel, turbine_names=turbine_names, wind_speeds=[], wind_directions=[], turbulence_intensities=[]
+    )
+
+    assert power.shape == (0, 2)
+    assert list(power.columns) == turbine_names
+
+
 def _minute_df(fl_df: pd.DataFrame) -> pd.DataFrame:
     return unpadded(make_minute_df(fl_df, free_stream_wtg=FREE_STREAM_WTG, wtgs=WTGS), fl_df=fl_df)
 

@@ -143,11 +143,10 @@ exactly the minute values you will compute for the scoring days. Some turbine-da
 tags (T11 on 2026-03-01, for one): a day like that raises an error unless you pass `allow_missing_days=True`, which
 leaves the turbine's values empty there. `training_truth` and `training_truth_10min` always do that.
 
-**Budget time for the first load.** It takes about 5 seconds per turbine-day, so January to April for one pair
-(two turbines, 120 days) is about 20 to 25 minutes; a second run comes from the cache. For T03 → T07,
-`training_truth` also reads the ZXTM, which adds 1 to 3 minutes for the four months. These times are from a
-12-core laptop with a fast disk and depend on the machine and the disk. Nothing is printed while it runs unless
-you turn on logging, which gives a line per week:
+**Budget time for the first load.** Loading January to April for one pair can take tens of minutes, depending on
+the machine and the disk; a second run comes from the cache. For T03 → T07, `training_truth` also reads the ZXTM,
+which adds a few minutes. Nothing is printed while it runs unless you turn on logging, which gives a line per
+week:
 
 ```python
 import logging
@@ -182,7 +181,7 @@ minutes = minute_df_for_period(
     extra_tags=[TOGGLE_COL],  # adds the toggle-on and toggle-off columns
     allow_missing_days=True,
 )
-minutes = pair_minute_df(minutes, PAIRS_BY_NAME["T03->T07"])
+minutes = pair_minute_df(minutes, pair=PAIRS_BY_NAME["T03->T07"])
 ```
 
 `minute_df_for_period` names each turbine's columns after the turbine (`T03_power`, `T07_power`, …).
@@ -286,9 +285,9 @@ this repository:
 | Module | What it gives you |
 |---|---|
 | `scoring` | The pairs, periods and filter constants; `submission_template`, `write_submission`, `read_submission`; `score_training`, `score_training_by`, `overall_score`. |
-| `minute_data` | `scoring_minute_df`: one row per submission minute from the scoring-day inputs, with the free-stream inputs, the upstream turbine's power and yaw misalignment (in the same `upstream_…` columns whichever turbine is upstream), and whether the minute passes the upstream part of the scored-minute filter. `lead=` adds up to an hour of minutes before each period, for inputs lagged by the travel time between the turbines. `upstream_minute_df` does the same for any one period, and `minute_df_for_period` builds the minute table for any turbines over a period of any length. |
+| `minute_data` | `scoring_minute_df`: one row per submission minute from the scoring-day inputs, with the free-stream inputs, the upstream turbine's power and yaw misalignment (in the same `upstream_…` columns whichever turbine is upstream), and whether the minute passes the upstream part of the scored-minute filter. `lead=` and `trail=` add up to an hour of minutes before and after each period. `upstream_minute_df` does the same for any one period, and `minute_df_for_period` builds the minute table for any turbines over a period of any length. |
 | `layout` | `turbine_xy`: turbine positions in metres, true north up; `aligned_wind_direction_and_distance` for a pair. |
-| `zxtm` | `probe_points`: where the ZXTM values are measured, for any wake model to sample, and `probe_points_for_yaws` for many yaw directions (one per minute, say) in one frame; `los_magnitude`; the measured minute means. |
+| `zxtm` | `probe_points`: where the ZXTM values are measured, for any wake model to sample, and `probe_points_for_yaws` for many yaw directions (one per minute, say) in one frame; `los_magnitude`; the measured minute means, with `write_zxtm_minute_means` and `read_zxtm_minute_means` to save and reload them. |
 | `truth` | `training_truth`: the measured values for a pair and period in the datapack, for `score_training`. `training_truth_from_minutes`: the same from a minute table you have already loaded. `training_truth_10min`: the same at 10 minutes, for a downstream turbine with no 1 Hz power. |
 
 ```python
@@ -298,10 +297,10 @@ from hot_open.wake_model_challenge.minute_data import scoring_minute_df
 minutes = scoring_minute_df(fastlog_dirs=[Path("<scoring inputs>/turbine_fastlog/Filestore")])
 ```
 
-The downstream turbine sees the flow the upstream turbine saw some tens of seconds earlier. To lag your inputs,
-pass `lead=pd.Timedelta(minutes=5)`, say; the `in_period` column then marks the submission minutes. The table
-stacks the ten periods one after another and `period_start` says which period a row belongs to, so shift or roll
-within a period, or the first minutes of one period take values from the end of the one before:
+Inputs for a minute may use the upstream turbine's data from before and after that minute. `lead=` and `trail=`
+add up to an hour of minutes before and after each period; the `in_period` column then marks the submission
+minutes. The table stacks the ten periods one after another and `period_start` says which period a row belongs
+to, so shift or roll within a period, or one period's rows take values from its neighbour:
 
 ```python
 minutes = scoring_minute_df(fastlog_dirs=[...], lead=pd.Timedelta(minutes=5))
@@ -320,11 +319,11 @@ these environment variables, or put them in a `.env` file where you run from, to
 | `HOT_OPEN_FILESTORE_DIR` | An existing datapack fastlog `Filestore` folder, if it is not under the data folder. |
 
 The FLORIS worked example below is not in the package. It lives in this folder of the repository, together with
-its FLORIS input files in [`floris_inputs/`](floris_inputs), and needs a clone to run.
+its FLORIS input files in [`floris_inputs/`](https://github.com/resgroup/hill-of-towie-open-source-analysis/tree/main/scripts/wake_model_challenge_2026/floris_inputs), and needs a clone to run.
 
 ## What to submit
 
-One CSV with the same rows as [`submission_template.csv`](../../src/hot_open/wake_model_challenge/submission_template.csv): one row per
+One CSV with the same rows as [`submission_template.csv`](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/src/hot_open/wake_model_challenge/submission_template.csv): one row per
 minute of every period, 3,450 rows.
 
 | Column | Content |
@@ -362,7 +361,7 @@ The blank template CSV is also installed with the package, at `hot_open.wake_mod
 
 ## How it is scored
 
-The scorer is [`hot_open.wake_model_challenge.scoring`](../../src/hot_open/wake_model_challenge/scoring.py); the measured values it compares against are not published.
+The scorer is [`hot_open.wake_model_challenge.scoring`](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/src/hot_open/wake_model_challenge/scoring.py); the measured values it compares against are not published.
 
 You predict every minute, but only some are scored. A minute is scored for power when all of these hold:
 
@@ -427,7 +426,7 @@ truth = training_truth(
 )
 predictions = pd.DataFrame(index=truth.index, columns=list(VALUE_COLS), dtype=float)
 # fill predictions["downstream_power_kW"] and, for T03 -> T07, the two LOS columns from your model
-score_training(predictions, truth)
+score_training(predictions, truth=truth)
 ```
 
 - It needs 1 Hz data from both turbines of the pair, so it works for T03 → T07, T11 → T14 and T07 → T04. T08
@@ -446,11 +445,11 @@ score_training(predictions, truth)
 
   pair = PAIRS_BY_NAME["T03->T07"]
   minutes = pair_minute_df(minute_df_for_period(["T03", "T07"], free_stream_wtg="T03", ...,
-                                                extra_tags=[TOGGLE_COL], allow_missing_days=True), pair)
-  truth = training_truth_from_minutes(minutes, pair)
+                                                extra_tags=[TOGGLE_COL], allow_missing_days=True), pair=pair)
+  truth = training_truth_from_minutes(pair, minute_df=minutes)
   toggle_on = minutes["upstream_toggle_on"]
-  score_training(predictions[toggle_on], truth[toggle_on])  # the toggle-on minutes alone
-  score_training_by(predictions, truth, toggle_on)  # {True: terms, False: terms}
+  score_training(predictions[toggle_on], truth=truth[toggle_on])  # the toggle-on minutes alone
+  score_training_by(predictions, truth=truth, by=toggle_on)  # {True: terms, False: terms}
   ```
 
   `score_training_by` (also in `scoring`) scores each group of minutes on its own and returns the terms per label.
@@ -488,7 +487,7 @@ score_training(predictions, truth)
 
 ## The simplest submission: copy the upstream turbine
 
-[`copy_upstream_submission.py`](copy_upstream_submission.py) writes a valid submission with the installed package
+[`copy_upstream_submission.py`](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/scripts/wake_model_challenge_2026/copy_upstream_submission.py) writes a valid submission with the installed package
 alone, no clone and no wake model. It says the downstream turbine makes what the upstream turbine makes, and that
 both ZXTM beams see the upstream turbine's nacelle wind speed. There is no wake in it, so it is a format check and
 a floor to beat. All of it:
@@ -507,12 +506,12 @@ submission["zxtm_126m_right_los_ms"] = minutes["ws_raw"].fillna(0.0)
 write_submission(submission, Path("submission.csv"))  # validates, then writes
 ```
 
-A minute with no upstream data is never scored, so any finite value will do there. The first run takes about 20
-seconds to read the scoring-day inputs, depending on the machine and the disk.
+A minute with no upstream data is never scored, so any finite value will do there. The first run takes a minute or
+two to read the scoring-day inputs, depending on the machine and the disk.
 
 ## Worked example: FLORIS
 
-[`example_submission.py`](example_submission.py) writes a valid submission from the public
+[`example_submission.py`](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/scripts/wake_model_challenge_2026/example_submission.py) writes a valid submission from the public
 [FLORIS](https://github.com/NREL/floris) model in this folder. It is a starting point and a format check, not a
 strong entry. Per minute it takes the free stream from the upstream turbine (nacelle wind speed times a fitted
 factor `k`, consensus wind direction, and a turbulence intensity from the 1 Hz wind speed), gives the upstream
@@ -529,14 +528,14 @@ It needs a clone of the repository: run it from the repository root. Add any oth
 with `uv pip install`.
 
 It writes `example_submission/submission.csv` under the output directory (`HOT_OPEN_OUTPUT_DIR`), or the file
-given with `--out`, and takes about 4 minutes, depending on the machine and the disk.
+given with `--out`, and takes a few minutes.
 
 The factor `k` is fitted so the model matches the upstream turbine's own power. That corrects the nacelle
 anemometer for the upstream turbine, but it does not mean the downstream prediction improves: on the training
 night of 2026-02-20 a fitted `k` made the T07 power error larger than `k` = 1. Check a choice like this with
 `score_training` before relying on it.
 
-[`baseline_training_scores.py`](baseline_training_scores.py) scores this example's method and the copy of the
+[`baseline_training_scores.py`](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/scripts/wake_model_challenge_2026/baseline_training_scores.py) scores this example's method and the copy of the
 upstream turbine with `score_training` on the datapack, January to April 2026, for the three pairs whose
 downstream turbine has 1 Hz power. Both are scored on the same minutes, with `k` fitted per upstream turbine as in
 the example:
@@ -556,7 +555,7 @@ on L−R, where the copy has no left-right difference at all.
 
 The other scripts show the model against measurements in the datapack period, on the night of 2026-02-20:
 
-- [`hot_floris.py`](hot_floris.py): the shared model, inputs and filters.
-- [`toggle_off_t07.py`](toggle_off_t07.py): fits `k` on T03 and predicts T07 power on toggle-off minutes.
-- [`toggle_on_t07.py`](toggle_on_t07.py): the same with T03's measured yaw on toggle-on minutes.
-- [`zxtm_probes_t07.py`](zxtm_probes_t07.py): modelled against measured ZXTM LOS speeds.
+- [`hot_floris.py`](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/scripts/wake_model_challenge_2026/hot_floris.py): the shared model, inputs and filters.
+- [`toggle_off_t07.py`](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/scripts/wake_model_challenge_2026/toggle_off_t07.py): fits `k` on T03 and predicts T07 power on toggle-off minutes.
+- [`toggle_on_t07.py`](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/scripts/wake_model_challenge_2026/toggle_on_t07.py): the same with T03's measured yaw on toggle-on minutes.
+- [`zxtm_probes_t07.py`](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/scripts/wake_model_challenge_2026/zxtm_probes_t07.py): modelled against measured ZXTM LOS speeds.

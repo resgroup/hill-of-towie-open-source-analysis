@@ -151,18 +151,13 @@ def yaw_misalignment(*, yaw_pos: pd.Series, wd: pd.Series) -> pd.Series:
 def make_minute_df(fl_df: pd.DataFrame, *, free_stream_wtg: str, wtgs: Sequence[str]) -> pd.DataFrame:
     """Aggregate the 1 Hz fastlog to one row per minute with free-stream inputs and per-turbine power and flags.
 
-    The free-stream columns (``FREE_STREAM_COLS``) come from ``free_stream_wtg``: its nacelle wind speed, its
-    consensus wind direction with gaps under ``MAX_WD_GAP`` interpolated, and a TI over a centred ``TI_WINDOW``.
-    The per-turbine columns are made for each of ``wtgs``. ``{wtg}_normal`` is the scorer's normal-operation flag
-    from ``normal_minutes``, so ``fl_df`` should have its status tags forward-filled, as from
-    ``load_period_fl_df``.
-    ``{wtg}_yaw_misalignment`` is the minute mean of the 1 Hz misalignment against the turbine's own consensus
-    wind direction smoothed over a centred ``MISALIGNMENT_WD_WINDOW``, NaN unless every second is present.
-    ``{wtg}_yaw_position`` is the circular minute mean of the yaw position, likewise NaN unless every second is
-    present. The toggle columns are only made for turbines whose fastlog has the toggle tag. The yaw, direction
-    and toggle tags are logged on change and forward-filled by ``load_hot_fl_data`` up to explicit NaNs and logger
-    outages, so the per-second checks here catch those gaps, not unchanged values. The result's ``attrs`` record
-    ``free_stream_wtg`` under ``FREE_STREAM_WTG_ATTR``.
+    The ``FREE_STREAM_COLS`` come from ``free_stream_wtg``: nacelle wind speed, consensus wind direction (gaps under
+    ``MAX_WD_GAP`` interpolated) and TI over a centred ``TI_WINDOW``. For each of ``wtgs``: power, the scorer's
+    ``{wtg}_normal`` flag from ``normal_minutes`` (so ``fl_df`` needs its status tags forward-filled, as from
+    ``load_period_fl_df``), ``{wtg}_yaw_misalignment`` against the turbine's own wind direction smoothed over
+    ``MISALIGNMENT_WD_WINDOW``, ``{wtg}_yaw_position``, and toggle columns if ``fl_df`` has the toggle tag. The yaw
+    columns are NaN unless every second of the minute is present. ``attrs[FREE_STREAM_WTG_ATTR]`` records
+    ``free_stream_wtg``.
     """
     one_min = pd.Timedelta(minutes=1)
     fs = pd.DataFrame(fl_df[free_stream_wtg])
@@ -252,9 +247,8 @@ def _on_one_second_grid(
 def concat_turbines(parts: Sequence[pd.DataFrame]) -> pd.DataFrame:
     """Return the turbines' 1 Hz frames side by side on the union of their time indexes.
 
-    The index frequency is dropped first. pandas 2 forms the union of two regular microsecond indexes of different
-    lengths wrongly (one row every 1,000 s), which would blank almost every second of a period in which one turbine
-    stops logging before the other.
+    The index frequency is dropped first: with it, pandas 2 can form the union of two regular indexes of different
+    lengths wrongly.
     """
     no_freq = [part.set_index(pd.DatetimeIndex(part.index, freq=None)) for part in parts]  # type: ignore[arg-type]
     return pd.concat(no_freq, axis=1)
@@ -271,16 +265,12 @@ def load_period_fl_df(  # noqa: PLR0913
 ) -> pd.DataFrame:
     """Return the 1 Hz fastlog of ``wtgs`` for one period, with the status tags and power forward-filled.
 
-    It starts at the midnight before ``start``, where the loader has a value for the status tags that are logged
-    on change, and runs ``TI_WINDOW`` past ``end_excl`` so the smoothing at the period edges sees data either side.
-    A ``start`` within ``TI_WINDOW`` of midnight reaches into the previous day, if a turbine has a folder for it.
-    ``ActLimit_Power`` and ``PowerRed_PowerRed`` are forward-filled without limit and power up to
-    ``POWER_FFILL_LIMIT_S``. ``fastlog_dirs`` defaults to the configured filestore, and each turbine is read from
-    the first of them that has its folder for the start day. Only the ``MINUTE_TAGS``, which are what
-    ``make_minute_df`` needs, are loaded; ``extra_tags`` adds more. A turbine with no power on one of the days
-    raises ``ValueError`` unless ``allow_missing_days``, which leaves all that turbine's values NaN on that day and
-    reads the turbine from the first of ``fastlog_dirs`` that has its folder for any day of the period. A long
-    period is held in memory at 1 Hz, so use ``minute_df_for_period`` for more than a few days.
+    The load starts at the midnight before ``start``, so tags logged on change have a value, and runs ``TI_WINDOW``
+    past ``end_excl``. ``ActLimit_Power`` and ``PowerRed_PowerRed`` are forward-filled without limit and power up to
+    ``POWER_FFILL_LIMIT_S``. Each turbine is read from the first of ``fastlog_dirs`` (default: the configured
+    filestore) that has its folder for the start day. The ``MINUTE_TAGS`` are loaded, plus any ``extra_tags``. A
+    turbine with no power on a day raises ``ValueError`` unless ``allow_missing_days``, which leaves its values NaN
+    that day. The whole period is held at 1 Hz; use ``minute_df_for_period`` for more than a few days.
     """
     if fastlog_dirs is None:
         fastlog_dirs = [get_filestore_dir()]
@@ -347,13 +337,9 @@ def minute_df_for_period(  # noqa: PLR0913
 ) -> pd.DataFrame:
     """Return ``make_minute_df`` for ``wtgs``, one row per minute from ``start`` to ``end_excl``.
 
-    The fastlog is loaded with ``load_period_fl_df`` in blocks of ``MAX_LOAD_DAYS`` days, so a period of months
-    fits in memory and gives the same rows as a short one. ``fastlog_dirs`` defaults to the configured filestore.
-    The toggle columns need the toggle tag in ``extra_tags``; any other extra tag is loaded but makes no column.
-    The toggle-on and toggle-off flags are always boolean, so they can select rows: they are False where the
-    toggle is not known, as in a block in which a turbine has no toggle data at all.
-    A turbine with no power on one of the days raises ``ValueError`` unless ``allow_missing_days``, which leaves
-    that turbine's values NaN there. Progress is logged at INFO level, one line per block.
+    Loads in blocks of ``MAX_LOAD_DAYS`` days, so months fit in memory. ``fastlog_dirs``, ``extra_tags`` and
+    ``allow_missing_days`` are as for ``load_period_fl_df``; the toggle columns need the toggle tag in ``extra_tags``
+    and are always boolean, False where the toggle is unknown. Progress is logged at INFO, one line per block.
     """
     parts = []
     blocks = day_blocks(start, end_excl)
@@ -378,20 +364,12 @@ def minute_df_for_period(  # noqa: PLR0913
     return minute_df
 
 
-def pair_minute_df(minute_df: pd.DataFrame, pair: TurbinePair) -> pd.DataFrame:
-    """Return ``minute_df`` with ``pair``'s per-turbine columns named by role instead of turbine.
+def pair_minute_df(minute_df: pd.DataFrame, *, pair: TurbinePair) -> pd.DataFrame:
+    """Return ``minute_df`` with ``pair``'s per-turbine columns named by role, as in the scoring-day table.
 
-    ``{wtg}_<name>`` from ``make_minute_df`` becomes ``upstream_<name>`` or ``downstream_<name>``, with a unit
-    suffix as in the scorer's truth: e.g. ``T03_power`` becomes ``UPSTREAM_POWER_COL`` (``upstream_power_kW``) and
-    ``T07_power`` ``DOWNSTREAM_POWER_COL``. Other turbines' and shared columns are kept as they are. Training
-    tables renamed this way have the same columns as ``upstream_minute_df`` and ``scoring_minute_df``.
-
-    ``UPSTREAM_SCORED_COL`` is added from ``upstream_scored_minutes``, as in those two tables: whether the minute
-    passes the upstream turbine's part of the scored-minute filter. That filter uses the free-stream ``wd`` and
-    ``ws_raw``, so the column is only added when they come from the pair's upstream turbine: it is left out of a
-    table built with another ``free_stream_wtg`` (read from ``FREE_STREAM_WTG_ATTR`` in ``minute_df.attrs``; a
-    table that has lost its ``attrs`` is taken to have the upstream turbine as free stream) and of a table
-    without the upstream turbine's columns.
+    E.g. ``T03_power`` becomes ``UPSTREAM_POWER_COL`` and ``T07_power`` ``DOWNSTREAM_POWER_COL``; other columns are
+    kept. ``UPSTREAM_SCORED_COL`` is added from ``upstream_scored_minutes`` when the table has the upstream turbine's
+    columns and it is the free stream (per ``attrs[FREE_STREAM_WTG_ATTR]``, assumed if absent).
     """
     renames = {}
     for role, wtg in (("upstream", pair.upstream), ("downstream", pair.downstream)):
@@ -400,17 +378,15 @@ def pair_minute_df(minute_df: pd.DataFrame, pair: TurbinePair) -> pd.DataFrame:
     renamed = minute_df.rename(columns=renames)
     upstream_is_free_stream = minute_df.attrs.get(FREE_STREAM_WTG_ATTR, pair.upstream) == pair.upstream
     if upstream_is_free_stream and set(_UPSTREAM_SCORED_INPUT_COLS) <= set(renamed.columns):
-        renamed[UPSTREAM_SCORED_COL] = upstream_scored_minutes(renamed, pair)
+        renamed[UPSTREAM_SCORED_COL] = upstream_scored_minutes(renamed, pair=pair)
     return renamed
 
 
-def upstream_scored_minutes(minute_df: pd.DataFrame, pair: TurbinePair) -> pd.Series:
+def upstream_scored_minutes(minute_df: pd.DataFrame, *, pair: TurbinePair) -> pd.Series:
     """Return per minute whether it passes the upstream turbine's part of ``pair``'s scored-minute filter.
 
     That is: direction in the pair's window, wind speed in ``WS_RANGE_MS``, normal operation and power above
-    ``MIN_UPSTREAM_POWER_KW``. ``minute_df`` has ``wd`` and ``ws_raw`` from the upstream turbine and its
-    ``UPSTREAM_NORMAL_COL`` and ``UPSTREAM_POWER_COL``, as named by ``pair_minute_df``. A minute with a missing
-    value does not pass.
+    ``MIN_UPSTREAM_POWER_KW``, from columns named as by ``pair_minute_df``. A missing value does not pass.
     """
     return (
         minute_df["wd"].between(*pair.wd_range_deg, inclusive="left")
@@ -430,11 +406,7 @@ def upstream_minute_df(
 ) -> pd.DataFrame:
     """Return one row per minute from ``start`` to ``end_excl`` built from ``pair``'s upstream turbine alone.
 
-    The columns are those of ``make_minute_df`` with the upstream turbine as the free stream and its columns named
-    as by ``pair_minute_df`` (``UPSTREAM_POWER_COL``, ``UPSTREAM_NORMAL_COL``, ``UPSTREAM_YAW_MISALIGNMENT_COL``,
-    ``UPSTREAM_YAW_POSITION_COL``), plus the pair name and ``UPSTREAM_SCORED_COL``: whether the minute passes the
-    upstream turbine's part of the scored-minute filter (direction in the pair's window, wind speed in
-    ``WS_RANGE_MS``, normal operation and power above ``MIN_UPSTREAM_POWER_KW``). Gaps are left as NaN.
+    The columns are named as by ``pair_minute_df``, plus ``PAIR_COL`` and ``UPSTREAM_SCORED_COL``; gaps are NaN.
     ``fastlog_dirs`` and ``allow_missing_days`` are as for ``minute_df_for_period``.
     """
     wtg = pair.upstream
@@ -446,29 +418,33 @@ def upstream_minute_df(
         fastlog_dirs=fastlog_dirs,
         allow_missing_days=allow_missing_days,
     )
-    minute_df = pair_minute_df(minute_df, pair)
-    minute_df[UPSTREAM_SCORED_COL] = upstream_scored_minutes(minute_df, pair)
+    minute_df = pair_minute_df(minute_df, pair=pair)
+    minute_df[UPSTREAM_SCORED_COL] = upstream_scored_minutes(minute_df, pair=pair)
     minute_df[PAIR_COL] = pair.name
     return minute_df
 
 
-def scoring_minute_df(*, fastlog_dirs: Sequence[Path], lead: pd.Timedelta = NO_LEAD) -> pd.DataFrame:
+def scoring_minute_df(
+    *, fastlog_dirs: Sequence[Path], lead: pd.Timedelta = NO_LEAD, trail: pd.Timedelta = NO_LEAD
+) -> pd.DataFrame:
     """Return ``upstream_minute_df`` for every scoring period, one row per submission minute in template order.
 
     ``fastlog_dirs`` holds the scoring-day inputs. Every row has the upstream turbine's values in the same columns,
-    whichever turbine that is; ``PAIR_COL`` says which pair and ``PERIOD_START_COL`` which scoring period, by its
-    start. ``lead``, a ``pd.Timedelta`` of whole minutes up to ``MAX_LEAD``, adds that many minutes before each
-    period, for inputs lagged by the travel time to the downstream turbine; ``IN_PERIOD_COL`` marks the submission
-    minutes, and selecting them gives the template's rows. The periods are stacked one after another, so group by
-    ``PERIOD_START_COL`` before shifting or rolling, or the first rows of a period take values from the one before.
+    whichever turbine that is; ``PAIR_COL`` names the pair and ``PERIOD_START_COL`` the period. ``lead`` and
+    ``trail``, whole minutes up to ``MAX_LEAD``, add that many minutes before and after each period;
+    ``IN_PERIOD_COL`` marks the submission minutes. Group by ``PERIOD_START_COL`` before shifting or rolling, or
+    one period's rows take values from its neighbour.
     """
-    if not NO_LEAD <= lead <= MAX_LEAD or lead % pd.Timedelta(minutes=1):
-        msg = f"lead must be a whole number of minutes between 0 and {MAX_LEAD}, got {lead}"
-        raise ValueError(msg)
+    for name, extra in (("lead", lead), ("trail", trail)):
+        if not NO_LEAD <= extra <= MAX_LEAD or extra % pd.Timedelta(minutes=1):
+            msg = f"{name} must be a whole number of minutes between 0 and {MAX_LEAD}, got {extra}"
+            raise ValueError(msg)
     parts = []
     for start, end_excl, name in SCORING_PERIODS:
-        part = upstream_minute_df(PAIRS_BY_NAME[name], start=start - lead, end_excl=end_excl, fastlog_dirs=fastlog_dirs)
-        part[IN_PERIOD_COL] = part.index >= start
+        part = upstream_minute_df(
+            PAIRS_BY_NAME[name], start=start - lead, end_excl=end_excl + trail, fastlog_dirs=fastlog_dirs
+        )
+        part[IN_PERIOD_COL] = (part.index >= start) & (part.index < end_excl)
         part[PERIOD_START_COL] = start
         parts.append(part)
     return pd.concat(parts)

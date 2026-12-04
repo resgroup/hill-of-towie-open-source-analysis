@@ -37,6 +37,7 @@ import numpy.typing as npt
 import pandas as pd
 
 from hot_open.lidar_helpers import load_zx_lidar_fl_data
+from hot_open.parquet_io import read_parquet, write_parquet_atomic
 from hot_open.settings import get_data_dir
 
 ZXTM_UNIT_ID = "5060"
@@ -57,7 +58,7 @@ RANGE_COL = "Range (m)"
 SEGMENT_LEVELS = ["range_m", "segment_height_m", "side"]
 
 
-def los_col(side: str, height_m: float) -> str:
+def los_col(*, side: str, height_m: float) -> str:
     """Return the ZXTM fastlog column holding the ``side`` LOS speed at rotor segment height ``height_m``."""
     return f"{side} LOS Speed (m/s) at Rotor Segment Height {height_m:.1f}m"
 
@@ -162,7 +163,7 @@ def zxtm_minute_means(zx_df: pd.DataFrame) -> pd.DataFrame:
     value is the mean of its valid rows and it belongs to the minute holding its midpoint. The minute mean is the
     mean of its stays' values, and NaN for a probe-minute with fewer than ``MIN_STAYS_PER_MINUTE`` valid stays.
     """
-    cols = [los_col(side, height_m) for height_m in SEGMENT_HEIGHTS_M for side in SIDES]
+    cols = [los_col(side=side, height_m=height_m) for height_m in SEGMENT_HEIGHTS_M for side in SIDES]
     times = pd.Series(zx_df.index, index=zx_df.index)
     ranges = zx_df[RANGE_COL]
     stay = (ranges.ne(ranges.shift()) | times.diff().gt(MAX_ROW_GAP)).cumsum().to_numpy()
@@ -177,7 +178,7 @@ def zxtm_minute_means(zx_df: pd.DataFrame) -> pd.DataFrame:
         means, counts = at_range.mean().reindex(minutes), at_range.count().reindex(minutes, fill_value=0)
         for height_m in SEGMENT_HEIGHTS_M:
             for side in SIDES:
-                col = los_col(side, height_m)
+                col = los_col(side=side, height_m=height_m)
                 columns[(range_m, height_m, side)] = means[col].where(counts[col] >= MIN_STAYS_PER_MINUTE)
     minute_means = pd.DataFrame(columns, index=minutes)
     minute_means.columns = minute_means.columns.set_names(SEGMENT_LEVELS)
@@ -209,6 +210,23 @@ def load_zxtm_minute_df(
         raise NoZxtmDataError(msg)
     minute_means = zxtm_minute_means(zx_df)
     return minute_means.loc[(minute_means.index >= start_dt) & (minute_means.index < end_dt_excl)]
+
+
+def write_zxtm_minute_means(minute_means: pd.DataFrame, path: Path) -> None:
+    """Write ``zxtm_minute_means`` output to parquet at ``path``; read it back with ``read_zxtm_minute_means``."""
+    flat = minute_means.copy()
+    flat.columns = ["|".join(str(level) for level in col) for col in minute_means.columns]
+    write_parquet_atomic(flat, path)
+
+
+def read_zxtm_minute_means(path: Path) -> pd.DataFrame:
+    """Return the minute means written by ``write_zxtm_minute_means``, with their (range, height, side) columns."""
+    flat = read_parquet(path)
+    parts = [str(col).split("|") for col in flat.columns]
+    flat.columns = pd.MultiIndex.from_tuples(
+        [(float(part[0]), float(part[1]), part[2]) for part in parts], names=SEGMENT_LEVELS
+    )
+    return flat
 
 
 def left_minus_right(df: pd.DataFrame, *, height_m: float = HUB_HEIGHT_M) -> pd.DataFrame:

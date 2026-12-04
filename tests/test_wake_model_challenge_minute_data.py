@@ -316,7 +316,7 @@ def test_pair_minute_df_names_a_training_table_like_the_scoring_inputs_and_truth
     fl_df[("T03", TOGGLE_COL)] = 1.0
     minute_df = make_minute_df(fl_df, free_stream_wtg="T03", wtgs=["T03", "T07", "T01"])
 
-    renamed = pair_minute_df(minute_df, PAIRS_BY_NAME["T03->T07"])
+    renamed = pair_minute_df(minute_df, pair=PAIRS_BY_NAME["T03->T07"])
 
     pd.testing.assert_series_equal(renamed[UPSTREAM_POWER_COL], minute_df["T03_power"], check_names=False)
     pd.testing.assert_series_equal(renamed[DOWNSTREAM_POWER_COL], minute_df["T07_power"], check_names=False)
@@ -351,17 +351,19 @@ def test_pair_minute_df_flags_training_minutes_as_the_scoring_day_table_does(
         minute_df_for_period(
             ["T03", "T07"], free_stream_wtg="T03", start=start, end_excl=end_excl, fastlog_dirs=[tmp_path]
         ),
-        pair,
+        pair=pair,
     )
     scoring_day = upstream_minute_df(pair, start=start, end_excl=end_excl, fastlog_dirs=[tmp_path])
 
     assert training[UPSTREAM_SCORED_COL].tolist() == [True, False, False, False, False, True]
     pd.testing.assert_series_equal(training[UPSTREAM_SCORED_COL], scoring_day[UPSTREAM_SCORED_COL])
-    pd.testing.assert_series_equal(pair_minute_df(training, pair)[UPSTREAM_SCORED_COL], training[UPSTREAM_SCORED_COL])
+    pd.testing.assert_series_equal(
+        pair_minute_df(training, pair=pair)[UPSTREAM_SCORED_COL], training[UPSTREAM_SCORED_COL]
+    )
     without_attrs = training.drop(columns=UPSTREAM_SCORED_COL)
     without_attrs.attrs = {}
     pd.testing.assert_series_equal(
-        pair_minute_df(without_attrs, pair)[UPSTREAM_SCORED_COL], training[UPSTREAM_SCORED_COL]
+        pair_minute_df(without_attrs, pair=pair)[UPSTREAM_SCORED_COL], training[UPSTREAM_SCORED_COL]
     )
 
 
@@ -373,8 +375,8 @@ def test_pair_minute_df_leaves_out_the_upstream_flag_when_it_cannot_be_the_scori
     other_free_stream = make_minute_df(fl_df, free_stream_wtg="T01", wtgs=["T03", "T07"])
     no_upstream = make_minute_df(fl_df, free_stream_wtg="T03", wtgs=["T07"])
 
-    assert UPSTREAM_SCORED_COL not in pair_minute_df(other_free_stream, pair).columns
-    assert UPSTREAM_SCORED_COL not in pair_minute_df(no_upstream, pair).columns
+    assert UPSTREAM_SCORED_COL not in pair_minute_df(other_free_stream, pair=pair).columns
+    assert UPSTREAM_SCORED_COL not in pair_minute_df(no_upstream, pair=pair).columns
 
 
 def test_scoring_minute_df_lead_adds_minutes_before_each_period(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -401,6 +403,29 @@ def test_scoring_minute_df_lead_adds_minutes_before_each_period(monkeypatch: pyt
         scoring_minute_df(fastlog_dirs=[Path()], lead=MAX_LEAD + pd.Timedelta(minutes=1))
     with pytest.raises(ValueError, match="whole number of minutes"):
         scoring_minute_df(fastlog_dirs=[Path()], lead=pd.Timedelta(seconds=30))
+
+
+def test_scoring_minute_df_trail_adds_minutes_after_each_period(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Inputs from after a minute need minutes after each period, with or without a lead."""
+
+    def fake_load(wtgs: list[str], *, start: pd.Timestamp, end_excl: pd.Timestamp, **_: object) -> pd.DataFrame:
+        fl_df = one_hz_fl_df(wtgs=wtgs, start=start, n_minutes=int((end_excl - start) / pd.Timedelta(minutes=1)))
+        fl_df[(wtgs[0], POWER_RED_COL)] = 0.0
+        return fl_df
+
+    monkeypatch.setattr(minute_data, "load_period_fl_df", fake_load)
+    lead, trail = pd.Timedelta(minutes=2), pd.Timedelta(minutes=3)
+
+    minute_df = scoring_minute_df(fastlog_dirs=[Path()], lead=lead, trail=trail)
+
+    assert minute_df.index[minute_df[IN_PERIOD_COL]].equals(submission_timestamps())
+    assert (~minute_df[IN_PERIOD_COL]).sum() == 5 * len(SCORING_PERIODS)
+    last_rows = minute_df.groupby(PERIOD_START_COL)[UPSTREAM_POWER_COL].shift(-1).isna()
+    assert minute_df.index[last_rows].tolist() == [
+        end_excl - pd.Timedelta(minutes=1) + trail for _, end_excl, _ in SCORING_PERIODS
+    ]
+    with pytest.raises(ValueError, match="trail must be"):
+        scoring_minute_df(fastlog_dirs=[Path()], trail=MAX_LEAD + pd.Timedelta(minutes=1))
 
 
 def test_make_minute_df_normal_flag_is_the_scorers() -> None:
@@ -509,7 +534,7 @@ def test_toggle_flags_stay_boolean_when_a_block_has_no_toggle_data(monkeypatch: 
 
     minutes = pair_minute_df(
         minute_df_for_period(["T03"], free_stream_wtg="T03", start=start, end_excl=end_excl, extra_tags=[TOGGLE_COL]),
-        PAIRS_BY_NAME["T03->T07"],
+        pair=PAIRS_BY_NAME["T03->T07"],
     )
 
     assert minutes["upstream_toggle_on"].dtype == bool

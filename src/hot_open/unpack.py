@@ -71,7 +71,7 @@ def unpack_local_scada_data_v2(
 
 
 def unpack_local_meta_data(
-    data_dir: Path | None = None, scada_index_name: str = "TimeStamp_StartFormat"
+    *, data_dir: Path | None = None, scada_index_name: str = "TimeStamp_StartFormat"
 ) -> pd.DataFrame:
     """Unpack Hill of Towie open source turbine metadata."""
     data_dir = data_dir if data_dir is not None else get_data_dir()

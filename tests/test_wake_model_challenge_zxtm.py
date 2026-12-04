@@ -22,6 +22,8 @@ from hot_open.wake_model_challenge.zxtm import (
     mean_arc_lateral,
     probe_points,
     probe_points_for_yaws,
+    read_zxtm_minute_means,
+    write_zxtm_minute_means,
     zxtm_minute_means,
 )
 
@@ -168,7 +170,7 @@ def _stays(*stays: tuple[float, float, list[float]]) -> pd.DataFrame:
     ]
     index = pd.DatetimeIndex([row[0] for row in rows])
     return pd.DataFrame(
-        {los_col(side, h): [row[2] for row in rows] for side in SIDES for h in SEGMENT_HEIGHTS_M}
+        {los_col(side=side, height_m=h): [row[2] for row in rows] for side in SIDES for h in SEGMENT_HEIGHTS_M}
         | {RANGE_COL: [row[1] for row in rows]},
         index=index,
     )
@@ -280,3 +282,15 @@ def test_load_zxtm_minute_df_raises_when_the_period_has_no_data(
 
     with pytest.raises(NoZxtmDataError, match="no ZXTM 5060 fastlog data"):
         load_zxtm_minute_df(start_dt=start, end_dt_excl=start + pd.Timedelta(hours=1), lidar_dir=tmp_path)
+
+
+def test_minute_means_round_trip_through_parquet(tmp_path: Path) -> None:
+    """The float (range, height, side) columns cannot go to parquet as they are; the helpers must restore them."""
+    means = zxtm_minute_means(_stays(*_cycles(2)))
+    means.iloc[0, 0] = float("nan")
+
+    write_zxtm_minute_means(means, tmp_path / "means.parquet")
+    back = read_zxtm_minute_means(tmp_path / "means.parquet")
+
+    pd.testing.assert_frame_equal(back, means, check_freq=False)
+    assert back.loc[T0, HUB_LEFT_126] == means.loc[T0, HUB_LEFT_126]

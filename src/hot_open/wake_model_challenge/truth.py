@@ -68,18 +68,18 @@ def _truth_for_period(  # noqa: PLR0913
         fastlog_dirs=fastlog_dirs,
         allow_missing_days=allow_missing_data,
     )
-    return _truth_from_minutes(minute_df, pair, lidar_dir=lidar_dir, allow_missing_data=allow_missing_data)
+    return _truth_from_minutes(pair, minute_df=minute_df, lidar_dir=lidar_dir, allow_missing_data=allow_missing_data)
 
 
 def _truth_from_minutes(
-    minute_df: pd.DataFrame,
     pair: TurbinePair,
     *,
+    minute_df: pd.DataFrame,
     lidar_dir: Path | None,
     allow_missing_data: bool,
     los_minutes: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
-    minute_df = pair_minute_df(minute_df, pair)
+    minute_df = pair_minute_df(minute_df, pair=pair)
     start, end_excl = minute_df.index.min(), minute_df.index.max() + pd.Timedelta(minutes=1)
     truth = pd.DataFrame(
         {
@@ -138,13 +138,11 @@ def training_truth(
 ) -> pd.DataFrame:
     """Return the measured values for ``pair`` from ``start`` to ``end_excl``, one row per minute, as the scorer uses.
 
-    The frame has the ``scoring.TRUTH_COLS`` and is indexed by UTC minute start. ``start`` and ``end_excl`` are
-    timezone-aware, in any time zone, and the period must lie in the public datapack: ``ValueError`` is raised if
-    it ends after ``PUBLIC_DATA_END_EXCL``. ``fastlog_dirs`` defaults to the configured filestore and ``lidar_dir``
-    to ``lidar_data`` in the configured data directory. Both turbines of the pair need 1 Hz fastlog for the period;
-    for a downstream turbine without it, see ``training_truth_10min``. The period can be months long: it is loaded
-    in blocks of days. A day on which a turbine has no fastlog power leaves that turbine's values empty, and days
-    without ZXTM data leave the LOS columns empty.
+    The frame has the ``scoring.TRUTH_COLS``, indexed by UTC minute start. ``start`` and ``end_excl`` are
+    timezone-aware and must lie in the public datapack (before ``PUBLIC_DATA_END_EXCL``). ``fastlog_dirs`` defaults
+    to the configured filestore and ``lidar_dir`` to ``lidar_data`` in the data directory. Both turbines need 1 Hz
+    fastlog; otherwise see ``training_truth_10min``. Long periods are loaded in blocks of days; days without data
+    leave the values empty.
     """
     start, end_excl = _check_public_period(start, end_excl)
     return _truth_for_period(
@@ -158,35 +156,33 @@ def training_truth(
 
 
 def training_truth_from_minutes(
-    minute_df: pd.DataFrame,
     pair: TurbinePair,
     *,
+    minute_df: pd.DataFrame,
     lidar_dir: Path | None = None,
     los_minutes: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
-    """Return the measured values for ``pair`` from a minute table you already have, without loading fastlog again.
+    """Return ``training_truth`` for ``pair`` from a minute table you already have, without loading fastlog again.
 
-    ``minute_df`` is from ``minute_data.minute_df_for_period`` for both turbines of ``pair`` with the upstream
-    turbine as ``free_stream_wtg``, renamed by ``pair_minute_df`` or not; extra columns such as the toggle ones
-    are ignored. The result is what ``training_truth`` gives for the same minutes, so a table loaded once with the
-    toggle tag serves for the features, the toggle split and the truth. Only the ZXTM is loaded, for the LiDAR
-    pair, from ``lidar_dir`` as in ``training_truth``; to skip that too, pass ``los_minutes``, the ZXTM minute
-    means you already have from ``zxtm.load_zxtm_minute_df``, indexed by UTC minute start. A minute it does not
-    hold has no LOS values. The rows are kept as they are, and they must lie in the public datapack:
-    ``ValueError`` is raised if the last one is after ``PUBLIC_DATA_END_EXCL``.
+    ``minute_df`` is from ``minute_df_for_period`` for both turbines with the upstream one as ``free_stream_wtg``,
+    renamed by ``pair_minute_df`` or not; extra columns are ignored. For the LiDAR pair the ZXTM is loaded from
+    ``lidar_dir`` unless ``los_minutes``, ZXTM minute means from ``zxtm.load_zxtm_minute_df``, is given. The rows
+    must lie in the public datapack.
     """
     if len(minute_df) == 0:
         msg = "minute_df has no rows"
         raise ValueError(msg)
     index = pd.DatetimeIndex(minute_df.index)
     _check_public_period(index.min(), index.max() + pd.Timedelta(minutes=1))
-    minute_df = pair_minute_df(minute_df.set_axis(index.tz_convert("UTC").rename(TIMESTAMP_COL)), pair)
+    minute_df = pair_minute_df(minute_df.set_axis(index.tz_convert("UTC").rename(TIMESTAMP_COL)), pair=pair)
     needed = ["wd", "ws_raw", UPSTREAM_POWER_COL, UPSTREAM_NORMAL_COL, DOWNSTREAM_NORMAL_COL, DOWNSTREAM_POWER_COL]
     missing = [col for col in needed if col not in minute_df.columns]
     if missing:
         msg = f"minute_df is missing columns {missing}; build it for both turbines of {pair.name}"
         raise ValueError(msg)
-    return _truth_from_minutes(minute_df, pair, lidar_dir=lidar_dir, allow_missing_data=True, los_minutes=los_minutes)
+    return _truth_from_minutes(
+        pair, minute_df=minute_df, lidar_dir=lidar_dir, allow_missing_data=True, los_minutes=los_minutes
+    )
 
 
 def _upstream_minutes_for_period(
@@ -196,7 +192,7 @@ def _upstream_minutes_for_period(
     if index.tz is None:
         msg = "minute_df must have a timezone-aware index"
         raise ValueError(msg)
-    minute_df = pair_minute_df(minute_df.set_axis(index.tz_convert("UTC").rename(TIMESTAMP_COL)), pair)
+    minute_df = pair_minute_df(minute_df.set_axis(index.tz_convert("UTC").rename(TIMESTAMP_COL)), pair=pair)
     needed = ["wd", "ws_raw", UPSTREAM_POWER_COL, UPSTREAM_SCORED_COL]
     missing = [col for col in needed if col not in minute_df.columns]
     if missing:
@@ -222,16 +218,13 @@ def training_truth_10min(  # noqa: PLR0913
 ) -> pd.DataFrame:
     """Return 10-minute measured values for ``pair``, with the downstream power from the 10-minute SCADA.
 
-    For a pair whose downstream turbine has no 1 Hz power, such as T07 -> T08. One row per 10 minutes, indexed by
-    the UTC start of the 10 minutes, which ``start`` and ``end_excl`` must fall on: the pair, the 10-minute means of
-    the upstream turbine's minute wind direction (circular), wind speed and power, ``UPSTREAM_SCORED_MINUTES_COL``
-    (how many of the ten minutes pass the upstream part of the scored-minute filter) and the downstream turbine's
-    mean power. The upstream means are NaN unless all ten minutes are present. Whether the downstream turbine
-    operated normally is not known at this resolution. The period must lie in the public datapack, as for
-    ``training_truth``; ``data_dir`` defaults to the configured data directory. The upstream turbine's fastlog
-    is read from ``fastlog_dirs`` unless ``minute_df`` is given: a minute table you already have for the period
-    with the upstream turbine as the free stream, from ``minute_data.upstream_minute_df`` or
-    ``minute_df_for_period``, renamed by ``pair_minute_df`` or not. A minute it does not hold counts as missing.
+    For a pair whose downstream turbine has no 1 Hz power, such as T07 -> T08. One row per 10 minutes, indexed by UTC
+    start; ``start`` and ``end_excl`` must be on 10-minute boundaries in the public datapack. The upstream columns
+    are 10-minute means of its minute values, NaN unless all ten minutes are present, and
+    ``UPSTREAM_SCORED_MINUTES_COL`` counts the minutes passing the upstream part of the scored-minute filter. Whether
+    the downstream turbine operated normally is not known. The upstream fastlog is read from ``fastlog_dirs`` unless
+    ``minute_df``, a minute table for the period with the upstream turbine as the free stream, is given.
+    ``data_dir`` defaults to the configured data directory.
     """
     start, end_excl = _check_public_period(start, end_excl)
     ten_min = pd.Timedelta(minutes=MINUTES_PER_TEN_MINUTES)

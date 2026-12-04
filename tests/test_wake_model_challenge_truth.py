@@ -80,7 +80,7 @@ def test_training_truth_is_in_the_scorer_format(tmp_path: Path, monkeypatch: pyt
     assert scored_minutes(truth)["power"].tolist() == [True, True, False, True, True]
 
     predictions = truth[[DOWNSTREAM_POWER_COL, LEFT_LOS_COL, RIGHT_LOS_COL]]
-    assert score_training(predictions, truth)["power_rmse_T03"] == pytest.approx(0.0)
+    assert score_training(predictions, truth=truth)["power_rmse_T03"] == pytest.approx(0.0)
 
 
 def test_training_truth_leaves_los_empty_for_a_pair_without_lidar(
@@ -251,7 +251,7 @@ def test_training_truth_10min_takes_a_minute_table_instead_of_loading_fastlog(
             ["T07"], free_stream_wtg="T07", start=start, end_excl=end_excl, fastlog_dirs=[tmp_path]
         )
         if table == "period_renamed":
-            minutes = pair_minute_df(minutes, pair)
+            minutes = pair_minute_df(minutes, pair=pair)
 
     def no_fastlog(*_: object, **__: object) -> pd.DataFrame:
         msg = "the fastlog must not be loaded again"
@@ -322,7 +322,7 @@ def test_training_truth_from_minutes_matches_training_truth_without_loading_fast
         ["T03", "T07"], free_stream_wtg="T03", start=START, end_excl=END_EXCL, fastlog_dirs=[tmp_path]
     )
     if rename:
-        minutes = pair_minute_df(minutes, pair)
+        minutes = pair_minute_df(minutes, pair=pair)
 
     def no_fastlog(*_: object, **__: object) -> pd.DataFrame:
         msg = "the fastlog must not be loaded again"
@@ -330,10 +330,10 @@ def test_training_truth_from_minutes_matches_training_truth_without_loading_fast
 
     monkeypatch.setattr(minute_data, "load_period_fl_df", no_fastlog)
 
-    truth = training_truth_from_minutes(minutes, pair, lidar_dir=tmp_path)
+    truth = training_truth_from_minutes(pair, minute_df=minutes, lidar_dir=tmp_path)
 
     pd.testing.assert_frame_equal(truth, expected)
-    reversed_truth = training_truth_from_minutes(minutes.iloc[::-1], pair, lidar_dir=tmp_path)
+    reversed_truth = training_truth_from_minutes(pair, minute_df=minutes.iloc[::-1], lidar_dir=tmp_path)
     pd.testing.assert_frame_equal(reversed_truth, expected.iloc[::-1])
 
 
@@ -355,8 +355,10 @@ def test_training_truth_from_minutes_takes_zxtm_minute_means_instead_of_loading_
 
     monkeypatch.setattr(truth_module, "load_zxtm_minute_df", no_zxtm)
 
-    truth = training_truth_from_minutes(minutes, pair, los_minutes=los)
-    partial = training_truth_from_minutes(minutes, pair, los_minutes=los.loc[los.index >= START + pd.Timedelta("2min")])
+    truth = training_truth_from_minutes(pair, minute_df=minutes, los_minutes=los)
+    partial = training_truth_from_minutes(
+        pair, minute_df=minutes, los_minutes=los.loc[los.index >= START + pd.Timedelta("2min")]
+    )
 
     pd.testing.assert_frame_equal(truth, expected)
     assert partial[LEFT_LOS_COL].isna().tolist() == [True, True, False, False, False]
@@ -368,12 +370,12 @@ def test_training_truth_from_minutes_refuses_minutes_after_the_public_datapack_a
     pair = PAIRS_BY_NAME["T03->T07"]
     late = pd.DataFrame(index=pd.date_range("2026-09-01 02:00", periods=3, freq="1min", tz="UTC"))
     with pytest.raises(ValueError, match="only built for the public datapack"):
-        training_truth_from_minutes(late, pair)
+        training_truth_from_minutes(pair, minute_df=late)
     unsorted = pd.DataFrame(index=pd.DatetimeIndex([START, late.index[0], START + pd.Timedelta(minutes=1)]))
     with pytest.raises(ValueError, match="only built for the public datapack"):
-        training_truth_from_minutes(unsorted, pair)
+        training_truth_from_minutes(pair, minute_df=unsorted)
     upstream_only = pd.DataFrame({"wd": 209.0, "ws_raw": 8.0}, index=pd.date_range(START, periods=3, freq="1min"))
     with pytest.raises(ValueError, match="missing columns"):
-        training_truth_from_minutes(upstream_only, pair)
+        training_truth_from_minutes(pair, minute_df=upstream_only)
     with pytest.raises(ValueError, match="no rows"):
-        training_truth_from_minutes(upstream_only.iloc[:0], pair)
+        training_truth_from_minutes(pair, minute_df=upstream_only.iloc[:0])

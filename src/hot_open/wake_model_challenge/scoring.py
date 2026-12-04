@@ -301,7 +301,7 @@ def _rmse(err: pd.Series) -> float:
     return float(np.sqrt((err**2).mean()))
 
 
-def score_submission(submission: pd.DataFrame, truth: pd.DataFrame) -> dict[str, float | int]:
+def score_submission(submission: pd.DataFrame, *, truth: pd.DataFrame) -> dict[str, float | int]:
     """Return the score, every RMSE term and its scored minute count.
 
     ``submission`` is as returned by ``validate_submission``; ``truth`` has the ``TRUTH_COLS``, indexed by UTC
@@ -343,18 +343,14 @@ def overall_score(terms: Mapping[str, float | int]) -> float:
     return score
 
 
-def score_training(predictions: pd.DataFrame, truth: pd.DataFrame) -> dict[str, float | int]:
+def score_training(predictions: pd.DataFrame, *, truth: pd.DataFrame) -> dict[str, float | int]:
     """Return the RMSE terms and scored minute counts of ``predictions`` against any truth frame.
 
-    ``truth`` has the ``TRUTH_COLS`` indexed by minute start, e.g. from ``truth.training_truth``, and may hold
-    several pairs and periods. ``predictions`` has the ``VALUE_COLS`` on the same minutes; the LOS columns are only
-    read in LiDAR pairs' minutes, and with no LOS predictions at all (columns absent or entirely empty) only the
-    power terms are scored. Both indexes are compared in UTC, and a naive index is taken to be UTC. The terms are
-    computed exactly as in ``score_submission``, for the upstream turbines that have scored minutes and the LiDAR
-    term if a block is scored. There is no overall score, because not every term need be present; with all four,
-    ``overall_score`` gives it. ``ValueError`` is raised if a timestamp is duplicated, a scored minute has a missing
-    or non-finite prediction or a negative LOS speed, or no minute is scored. ``score_training_by`` scores groups
-    of the minutes separately.
+    ``truth`` has the ``TRUTH_COLS`` indexed by minute start, e.g. from ``truth.training_truth``, for any pairs and
+    periods; ``predictions`` has the ``VALUE_COLS`` on the same minutes. Naive indexes are taken to be UTC. Terms are
+    computed as in ``score_submission``, for whichever terms have scored minutes; without LOS predictions only the
+    power terms are scored. ``overall_score`` combines a full set. ``ValueError`` is raised for duplicated
+    timestamps, a missing, non-finite or negative-LOS prediction on a scored minute, or no scored minute.
     """
     if DOWNSTREAM_POWER_COL not in predictions.columns:
         msg = f"predictions are missing the {DOWNSTREAM_POWER_COL} column"
@@ -391,18 +387,14 @@ def score_training(predictions: pd.DataFrame, truth: pd.DataFrame) -> dict[str, 
 
 
 def score_training_by(
-    predictions: pd.DataFrame, truth: pd.DataFrame, by: pd.Series | np.ndarray | Sequence[Hashable]
+    predictions: pd.DataFrame, *, truth: pd.DataFrame, by: pd.Series | np.ndarray | Sequence[Hashable]
 ) -> dict[Hashable, dict[str, float | int]]:
     """Return ``score_training`` for each group of ``truth``'s minutes, keyed by the group's label in ``by``.
 
-    ``by`` has a label for every row of ``truth``: a Series on ``truth``'s index or anything of ``truth``'s length,
-    e.g. a toggle-on flag (keys ``True`` and ``False``) or the minute's month. Each group is scored on its own
-    minutes alone, as if ``truth`` held nothing else, so an L-R block is scored in a group when the group has
-    ``MIN_LIDAR_MINUTES_PER_BLOCK`` LiDAR-scored minutes in it. Minutes with a missing label are left out, and so
-    is a group with no scored minute. The groups are in the order their labels first appear, so labels of
-    different types are fine. ``ValueError`` is raised as in ``score_training``, and if no group has a
-    scored minute. Duplicated truth timestamps are rejected before grouping, so a minute cannot be scored in two
-    groups.
+    ``by`` labels every row of ``truth``: a Series on its index or a sequence of its length, e.g. a toggle-on flag or
+    the month. Each group is scored on its own minutes alone, L-R blocks included. Unlabelled minutes and groups
+    with no scored minute are left out; groups are in the order their labels first appear. ``ValueError`` is raised
+    as in ``score_training``, for duplicated truth timestamps, or if no group has a scored minute.
     """
     if truth.index.has_duplicates:
         msg = f"truth have duplicated timestamps, e.g. {truth.index[truth.index.duplicated()][0]}"
@@ -420,8 +412,8 @@ def score_training_by(
         labels = pd.Series(by, index=truth.index)
     scored = scored_minutes(truth)["power"]
     groups: dict[Hashable, dict[str, float | int]] = {}
-    for label in labels[scored].dropna().unique():
-        groups[label] = score_training(predictions, truth.loc[labels.eq(label).to_numpy()])
+    for label in labels[scored].dropna().unique().tolist():
+        groups[label] = score_training(predictions, truth=truth.loc[labels.eq(label).to_numpy()])
     if not groups:
         msg = "no scored minutes"
         raise ValueError(msg)
@@ -440,7 +432,7 @@ def _score_terms(predictions: pd.DataFrame, truth: pd.DataFrame) -> dict[str, fl
         error = (p[DOWNSTREAM_POWER_COL] - t[DOWNSTREAM_POWER_COL]) / t[UPSTREAM_POWER_COL]
         terms[f"power_rmse_{wtg}"] = _rmse(error.clip(-MAX_ABS_POWER_ERROR, MAX_ABS_POWER_ERROR))
         terms[f"power_minutes_{wtg}"] = int(scored.sum())
-    p, t = lidar_block_means(predictions, truth)
+    p, t = lidar_block_means(predictions, truth=truth)
     if len(t):
         terms["lr_rmse_pct_points"] = _rmse(
             left_minus_right_pct(left=p[LEFT_LOS_COL], right=p[RIGHT_LOS_COL])
@@ -451,7 +443,7 @@ def _score_terms(predictions: pd.DataFrame, truth: pd.DataFrame) -> dict[str, fl
     return terms
 
 
-def lidar_block_means(predictions: pd.DataFrame, truth: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+def lidar_block_means(predictions: pd.DataFrame, *, truth: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Return the predicted and measured LOS means over the LiDAR-scored minutes of each scored block.
 
     Blocks are ``LIDAR_BLOCK`` long from the UTC clock hour; a block is scored when it has at least
@@ -476,7 +468,7 @@ def main() -> None:
     parser.add_argument("submission", type=Path, help="submission CSV")
     parser.add_argument("truth", type=Path, help="truth parquet")
     args = parser.parse_args()
-    result = score_submission(read_submission(args.submission), read_parquet(args.truth))
+    result = score_submission(read_submission(args.submission), truth=read_parquet(args.truth))
     sys.stdout.write(json.dumps(result, indent=2) + "\n")
 
 

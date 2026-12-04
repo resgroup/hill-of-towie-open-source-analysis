@@ -221,7 +221,7 @@ def test_zero_los_speeds_are_accepted_and_scored_without_dividing_by_zero() -> N
     sub = _perfect_submission()
     sub.loc[sub[PAIR_COL].eq(LIDAR_PAIR), list(LOS_COLS)] = 0.0
 
-    result = score_submission(validate_submission(sub), _truth())
+    result = score_submission(validate_submission(sub), truth=_truth())
 
     assert result["lr_rmse_pct_points"] == pytest.approx(20.0)
     assert np.isfinite(result["score"])
@@ -232,7 +232,7 @@ def test_measured_zero_los_speeds_do_not_divide_by_zero() -> None:
     truth = _truth()
     truth.loc[truth[PAIR_COL].eq(LIDAR_PAIR), list(LOS_COLS)] = 0.0
 
-    result = score_submission(validate_submission(_perfect_submission()), truth)
+    result = score_submission(validate_submission(_perfect_submission()), truth=truth)
 
     assert result["lr_rmse_pct_points"] == pytest.approx(20.0)
 
@@ -314,7 +314,7 @@ def test_lidar_term_needs_both_measured_los(col: str) -> None:
 
 def test_perfect_submission_scores_zero() -> None:
     """Submitting the truth scores 0 with every minute scored."""
-    result = score_submission(validate_submission(_perfect_submission()), _truth())
+    result = score_submission(validate_submission(_perfect_submission()), truth=_truth())
 
     assert result == {
         "score": 0.0,
@@ -345,7 +345,7 @@ def test_no_steering_sized_errors_score_one() -> None:
     left, right = _l_r_values(20.0 - LR_NORMALISER_PCT)
     values.loc[lidar, LEFT_LOS_COL], values.loc[lidar, RIGHT_LOS_COL] = left, right
 
-    result = score_submission(validate_submission(_submission_csv_df(values)), truth)
+    result = score_submission(validate_submission(_submission_csv_df(values)), truth=truth)
 
     for wtg in UPSTREAM_WTGS:
         assert result[f"power_rmse_{wtg}"] == pytest.approx(POWER_NORMALISER)
@@ -361,7 +361,7 @@ def test_each_upstream_turbine_power_term_weighs_a_quarter(wtg: str) -> None:
     upstream = truth[PAIR_COL].map({pair.name: pair.upstream for pair in PAIRS})
     values.loc[upstream.eq(wtg), DOWNSTREAM_POWER_COL] += POWER_NORMALISER * 1000.0
 
-    result = score_submission(validate_submission(_submission_csv_df(values)), truth)
+    result = score_submission(validate_submission(_submission_csv_df(values)), truth=truth)
 
     assert result["score"] == pytest.approx(0.25)
     assert result[f"power_rmse_{wtg}"] == pytest.approx(POWER_NORMALISER)
@@ -375,7 +375,7 @@ def test_lr_term_weighs_a_quarter() -> None:
     left, right = _l_r_values(20.0 + LR_NORMALISER_PCT)
     values.loc[lidar, LEFT_LOS_COL], values.loc[lidar, RIGHT_LOS_COL] = left, right
 
-    result = score_submission(validate_submission(_submission_csv_df(values)), truth)
+    result = score_submission(validate_submission(_submission_csv_df(values)), truth=truth)
 
     assert result["score"] == pytest.approx(0.25)
 
@@ -386,7 +386,7 @@ def test_t07_term_pools_both_of_its_downstream_turbines() -> None:
     values = _values(truth)
     values.loc[values[PAIR_COL].eq("T07->T08"), DOWNSTREAM_POWER_COL] += 100.0
 
-    result = score_submission(validate_submission(_submission_csv_df(values)), truth)
+    result = score_submission(validate_submission(_submission_csv_df(values)), truth=truth)
 
     assert result["power_minutes_T07"] == 930
     assert result["power_rmse_T07"] == pytest.approx(np.sqrt(240 / 930) * 0.1)
@@ -406,7 +406,7 @@ def test_unscored_minutes_do_not_count() -> None:
     values.loc[lidar_rows[1::10], [DOWNSTREAM_POWER_COL, *LOS_COLS]] = [1e6, 10.0, 10.0]
     values.loc[lidar_rows[2::10], list(LOS_COLS)] = 10.0
 
-    result = score_submission(validate_submission(_submission_csv_df(values)), truth)
+    result = score_submission(validate_submission(_submission_csv_df(values)), truth=truth)
 
     assert result["score"] == pytest.approx(0.0)
     assert result["power_minutes_T11"] + result["power_minutes_T07"] == (N_MINUTES - 1020) // 2
@@ -427,7 +427,7 @@ def test_lr_is_scored_on_block_means_of_l_and_r() -> None:
     predictions[LEFT_LOS_COL] = np.tile([10.0, 12.0], 5)
     predictions[RIGHT_LOS_COL] = np.tile([10.0, 8.0], 5)
 
-    terms = score_training(predictions, truth)
+    terms = score_training(predictions, truth=truth)
 
     assert terms["lr_rmse_pct_points"] == pytest.approx(0.0)
     assert terms["lidar_blocks"] == 1
@@ -442,7 +442,7 @@ def test_lr_block_averages_only_its_lidar_scored_minutes() -> None:
     predictions[[LEFT_LOS_COL, RIGHT_LOS_COL]] = [11.0, 9.0]
     predictions.loc[truth.index[:2], [LEFT_LOS_COL, RIGHT_LOS_COL]] = [1.0, 20.0]
 
-    terms = score_training(predictions, truth)
+    terms = score_training(predictions, truth=truth)
 
     assert terms["lr_rmse_pct_points"] == pytest.approx(0.0)
     assert terms["lidar_minutes"] == 8
@@ -456,7 +456,7 @@ def test_lr_block_needs_enough_lidar_scored_minutes(n_scored: int, blocks: int) 
     truth = _lidar_block_truth()
     truth.loc[truth.index[n_scored:], list(LOS_COLS)] = np.nan
 
-    terms = score_training(_training_predictions(truth), truth)
+    terms = score_training(_training_predictions(truth), truth=truth)
 
     assert terms["power_minutes_T03"] == len(truth)
     assert terms.get("lidar_blocks", 0) == blocks
@@ -468,7 +468,7 @@ def test_lidar_block_means_match_predictions_by_timestamp_not_row_order() -> Non
     truth = pd.concat([_training_truth()] * 2).set_axis(index)
     truth.loc[index[10:], [LEFT_LOS_COL, RIGHT_LOS_COL]] = [8.0, 12.0]
 
-    predicted, measured = lidar_block_means(truth[list(VALUE_COLS)].iloc[::-1], truth)
+    predicted, measured = lidar_block_means(truth[list(VALUE_COLS)].iloc[::-1], truth=truth)
 
     pd.testing.assert_frame_equal(predicted, measured[list(LOS_COLS)])
 
@@ -480,7 +480,7 @@ def test_lr_blocks_start_on_the_clock_ten_minutes() -> None:
     predictions = _training_predictions(truth)
     predictions.loc[index[:5], [LEFT_LOS_COL, RIGHT_LOS_COL]] = [11.0, 9.0]
 
-    terms = score_training(predictions, truth)
+    terms = score_training(predictions, truth=truth)
 
     assert terms["lidar_blocks"] == 2
     assert terms["lr_rmse_pct_points"] == pytest.approx(np.sqrt(20.0**2 / 2))
@@ -494,7 +494,7 @@ def test_power_error_is_relative_to_measured_upstream_power() -> None:
     values = _values(truth)
     values[DOWNSTREAM_POWER_COL] += 100.0
 
-    result = score_submission(validate_submission(_submission_csv_df(values)), truth)
+    result = score_submission(validate_submission(_submission_csv_df(values)), truth=truth)
 
     assert result["power_rmse_T11"] == pytest.approx(np.sqrt((0.2**2 + 0.1**2) / 2))
     assert result["power_rmse_T03"] == pytest.approx(0.1)
@@ -509,7 +509,7 @@ def test_power_error_is_capped_at_the_upstream_turbines_whole_output(sign: int) 
     values.loc[t11[0], DOWNSTREAM_POWER_COL] += sign * 5000.0  # an error of 5 before the cap
     values.loc[t11[1], DOWNSTREAM_POWER_COL] += sign * 500.0  # 0.5: under the cap, unchanged
 
-    result = score_submission(validate_submission(_submission_csv_df(values)), truth)
+    result = score_submission(validate_submission(_submission_csv_df(values)), truth=truth)
 
     assert MAX_ABS_POWER_ERROR == 1.0
     assert result["power_rmse_T11"] == pytest.approx(np.sqrt((1.0**2 + 0.5**2) / len(t11)))
@@ -522,7 +522,7 @@ def test_power_error_cap_applies_to_training_scores_too() -> None:
     predictions = _training_predictions(truth)
     predictions.loc[truth.index[0], DOWNSTREAM_POWER_COL] = 700.0 + 3000.0
 
-    terms = score_training(predictions, truth)
+    terms = score_training(predictions, truth=truth)
 
     assert terms["power_rmse_T03"] == pytest.approx(np.sqrt((1.0**2 + 9 * 0.1**2) / 10))
 
@@ -532,7 +532,7 @@ def test_lr_error_is_not_capped() -> None:
     truth = _training_truth()
     predictions = _training_predictions(truth).assign(**{LEFT_LOS_COL: 1.0, RIGHT_LOS_COL: 19.0})
 
-    terms = score_training(predictions, truth)
+    terms = score_training(predictions, truth=truth)
 
     assert terms["lr_rmse_pct_points"] == pytest.approx(180.0 + 20.0)
 
@@ -543,7 +543,7 @@ def test_overall_score_is_the_score_of_score_submission() -> None:
     values = _values(truth)
     values[DOWNSTREAM_POWER_COL] += 100.0
     values[LEFT_LOS_COL] += 1.0
-    result = score_submission(validate_submission(_submission_csv_df(values)), truth)
+    result = score_submission(validate_submission(_submission_csv_df(values)), truth=truth)
     terms = {name: value for name, value in result.items() if name != "score"}
 
     assert overall_score(terms) == result["score"]
@@ -572,11 +572,11 @@ def test_score_training_by_scores_each_group_on_its_own_minutes(*, as_series: bo
     predictions.loc[truth.index[:6], DOWNSTREAM_POWER_COL] = 900.0
     toggle_on = pd.Series([True] * 6 + [False] * 4, index=truth.index)
 
-    groups = score_training_by(predictions, truth, toggle_on if as_series else toggle_on.to_numpy())
+    groups = score_training_by(predictions, truth=truth, by=toggle_on if as_series else toggle_on.to_numpy())
 
     assert groups == {
-        True: score_training(predictions[toggle_on], truth[toggle_on]),
-        False: score_training(predictions[~toggle_on], truth[~toggle_on]),
+        True: score_training(predictions[toggle_on], truth=truth[toggle_on]),
+        False: score_training(predictions[~toggle_on], truth=truth[~toggle_on]),
     }
     assert groups[True]["power_rmse_T03"] == pytest.approx(0.2)
     assert groups[True]["lidar_blocks"] == 1
@@ -589,7 +589,7 @@ def test_score_training_by_leaves_out_unlabelled_minutes_and_groups_with_nothing
     truth.loc[truth.index[8:], UPSTREAM_NORMAL_COL] = False
     labels = pd.Series(["a"] * 4 + [None] * 4 + ["b"] * 2, index=truth.index)
 
-    groups = score_training_by(_training_predictions(truth), truth, labels)
+    groups = score_training_by(_training_predictions(truth), truth=truth, by=labels)
 
     assert list(groups) == ["a"]
     assert groups["a"]["power_minutes_T03"] == 4
@@ -600,7 +600,7 @@ def test_score_training_by_takes_labels_of_different_types_in_first_seen_order()
     truth = _training_truth()
     labels = pd.Series(["on"] * 4 + [1] * 6, index=truth.index, dtype=object)
 
-    groups = score_training_by(_training_predictions(truth), truth, labels)
+    groups = score_training_by(_training_predictions(truth), truth=truth, by=labels)
 
     assert list(groups) == ["on", 1]
 
@@ -611,17 +611,17 @@ def test_score_training_by_needs_a_label_for_every_truth_row() -> None:
     predictions = _training_predictions(truth)
 
     with pytest.raises(ValueError, match="by has 3 labels for 10 truth rows"):
-        score_training_by(predictions, truth, [True, False, True])
+        score_training_by(predictions, truth=truth, by=[True, False, True])
     with pytest.raises(ValueError, match="by is missing 1 truth timestamps"):
-        score_training_by(predictions, truth, pd.Series(data=True, index=truth.index[1:]))
+        score_training_by(predictions, truth=truth, by=pd.Series(data=True, index=truth.index[1:]))
     with pytest.raises(ValueError, match="no scored minutes"):
-        score_training_by(predictions, truth, pd.Series(np.nan, index=truth.index))
+        score_training_by(predictions, truth=truth, by=pd.Series(np.nan, index=truth.index))
 
 
 def test_score_needs_truth_for_every_submission_minute() -> None:
     """A truth file that doesn't cover the submission is an organiser error, not an unscored minute."""
     with pytest.raises(ValueError, match="truth is missing"):
-        score_submission(validate_submission(_perfect_submission()), _truth().iloc[1:])
+        score_submission(validate_submission(_perfect_submission()), truth=_truth().iloc[1:])
 
 
 def test_score_needs_truth_and_submission_pairs_to_agree() -> None:
@@ -629,7 +629,7 @@ def test_score_needs_truth_and_submission_pairs_to_agree() -> None:
     truth = _truth()
     truth.loc[truth.index[0], PAIR_COL] = "T11->T14"
     with pytest.raises(ValueError, match="pairs differ"):
-        score_submission(validate_submission(_perfect_submission()), truth)
+        score_submission(validate_submission(_perfect_submission()), truth=truth)
 
 
 def _training_truth() -> pd.DataFrame:
@@ -661,7 +661,7 @@ def test_score_training_returns_the_terms_present_without_an_overall_score() -> 
     truth = _training_truth()
     truth.loc[truth.index[0], UPSTREAM_NORMAL_COL] = False
 
-    terms = score_training(_training_predictions(truth), truth)
+    terms = score_training(_training_predictions(truth), truth=truth)
 
     assert terms == {
         "power_rmse_T03": pytest.approx(0.1),
@@ -679,11 +679,11 @@ def test_score_training_ignores_missing_predictions_only_on_unscored_minutes() -
     predictions = _training_predictions(truth)
     predictions.loc[truth.index[0], DOWNSTREAM_POWER_COL] = np.nan
 
-    assert score_training(predictions, truth)["power_minutes_T03"] == 9
+    assert score_training(predictions, truth=truth)["power_minutes_T03"] == 9
 
     predictions.loc[truth.index[1], LEFT_LOS_COL] = np.nan
     with pytest.raises(ValueError, match="missing or not finite on 1 scored minutes"):
-        score_training(predictions, truth)
+        score_training(predictions, truth=truth)
 
 
 @pytest.mark.parametrize("col", [DOWNSTREAM_POWER_COL, RIGHT_LOS_COL])
@@ -694,7 +694,7 @@ def test_score_training_rejects_an_infinite_prediction_on_a_scored_minute(col: s
     predictions.loc[truth.index[3], col] = np.inf
 
     with pytest.raises(ValueError, match="missing or not finite on 1 scored minutes"):
-        score_training(predictions, truth)
+        score_training(predictions, truth=truth)
 
 
 def test_score_training_rejects_a_negative_los_speed_on_a_scored_minute() -> None:
@@ -704,7 +704,7 @@ def test_score_training_rejects_a_negative_los_speed_on_a_scored_minute() -> Non
     predictions.loc[truth.index[3], LEFT_LOS_COL] = -10.0
 
     with pytest.raises(ValueError, match="negative LOS speed on 1 scored minutes"):
-        score_training(predictions, truth)
+        score_training(predictions, truth=truth)
 
 
 def test_score_training_raises_when_nothing_is_scored() -> None:
@@ -713,7 +713,7 @@ def test_score_training_raises_when_nothing_is_scored() -> None:
     truth[UPSTREAM_WS_COL] = 3.0
 
     with pytest.raises(ValueError, match="no scored minutes"):
-        score_training(_training_predictions(truth), truth)
+        score_training(_training_predictions(truth), truth=truth)
 
 
 def test_write_submission_writes_a_file_the_scorer_reads(tmp_path: Path) -> None:
@@ -737,7 +737,7 @@ def test_score_training_scores_power_alone_without_los_predictions(*, drop_los: 
     else:
         predictions[list(LOS_COLS)] = np.nan
 
-    terms = score_training(predictions, truth)
+    terms = score_training(predictions, truth=truth)
 
     assert terms == {"power_rmse_T03": pytest.approx(0.1), "power_minutes_T03": 10}
 
@@ -747,7 +747,7 @@ def test_score_training_needs_a_power_column() -> None:
     truth = _training_truth()
 
     with pytest.raises(ValueError, match=f"missing the {DOWNSTREAM_POWER_COL} column"):
-        score_training(_training_predictions(truth).drop(columns=[DOWNSTREAM_POWER_COL]), truth)
+        score_training(_training_predictions(truth).drop(columns=[DOWNSTREAM_POWER_COL]), truth=truth)
 
 
 @pytest.mark.parametrize("tz", [None, BST, NEPAL])
@@ -757,11 +757,11 @@ def test_score_training_compares_minutes_and_blocks_in_utc(tz: timezone | None) 
     truth = _lidar_block_truth().set_axis(index)
     predictions = _training_predictions(truth)
     predictions.loc[index[:5], [LEFT_LOS_COL, RIGHT_LOS_COL]] = [11.0, 9.0]
-    expected = score_training(predictions, truth)
+    expected = score_training(predictions, truth=truth)
     shifted = index.tz_localize(None) if tz is None else index.tz_convert(tz)
 
-    assert score_training(predictions.set_axis(shifted), truth) == expected
-    assert score_training(predictions, truth.set_axis(shifted)) == expected
+    assert score_training(predictions.set_axis(shifted), truth=truth) == expected
+    assert score_training(predictions, truth=truth.set_axis(shifted)) == expected
     assert expected["lidar_blocks"] == 2
 
 
@@ -771,7 +771,7 @@ def test_score_training_rejects_duplicated_timestamps() -> None:
     predictions = _training_predictions(truth)
 
     with pytest.raises(ValueError, match="predictions have duplicated timestamps"):
-        score_training(pd.concat([predictions, predictions.iloc[:1]]), truth)
+        score_training(pd.concat([predictions, predictions.iloc[:1]]), truth=truth)
 
 
 @pytest.mark.parametrize("tz", [None, BST])
@@ -810,6 +810,6 @@ def test_score_training_by_rejects_duplicated_truth_timestamps_across_groups(*, 
     with pytest.raises(ValueError, match="truth have duplicated timestamps"):
         score_training_by(
             _training_predictions(truth.iloc[:10]),
-            truth,
-            pd.Series(labels, index=truth.index) if as_series else labels,
+            truth=truth,
+            by=pd.Series(labels, index=truth.index) if as_series else labels,
         )

@@ -798,3 +798,18 @@ def test_write_submission_rejects_an_incomplete_submission(tmp_path: Path) -> No
         write_submission(submission, path)
 
     assert not path.exists()
+
+
+@pytest.mark.parametrize("as_series", [True, False])
+def test_score_training_by_rejects_duplicated_truth_timestamps_across_groups(*, as_series: bool) -> None:
+    """A minute in the truth twice must fail as in ``score_training``, not be scored once in each group."""
+    truth = _training_truth()
+    truth = pd.concat([truth, truth.iloc[[0]]])
+    labels = [True] * 10 + [False]
+
+    with pytest.raises(ValueError, match="truth have duplicated timestamps"):
+        score_training_by(
+            _training_predictions(truth.iloc[:10]),
+            truth,
+            pd.Series(labels, index=truth.index) if as_series else labels,
+        )

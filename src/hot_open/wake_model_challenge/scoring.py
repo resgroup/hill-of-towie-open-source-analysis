@@ -401,8 +401,12 @@ def score_training_by(
     ``MIN_LIDAR_MINUTES_PER_BLOCK`` LiDAR-scored minutes in it. Minutes with a missing label are left out, and so
     is a group with no scored minute. The groups are in the order their labels first appear, so labels of
     different types are fine. ``ValueError`` is raised as in ``score_training``, and if no group has a
-    scored minute.
+    scored minute. Duplicated truth timestamps are rejected before grouping, so a minute cannot be scored in two
+    groups.
     """
+    if truth.index.has_duplicates:
+        msg = f"truth have duplicated timestamps, e.g. {truth.index[truth.index.duplicated()][0]}"
+        raise ValueError(msg)
     if isinstance(by, pd.Series):
         not_labelled = truth.index.difference(by.index)
         if len(not_labelled):

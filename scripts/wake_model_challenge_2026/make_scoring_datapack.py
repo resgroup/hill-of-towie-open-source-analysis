@@ -211,14 +211,14 @@ def write_manifest(pack_root: Path) -> pd.DataFrame:
     """Write ``MANIFEST_NAME`` in ``pack_root`` listing every other file under it, and return it.
 
     One row per file, sorted by path: the path relative to ``pack_root`` with forward slashes, its size in bytes
-    and its sha256.
+    and its sha256. The columns have the same types when the pack is empty.
     """
     paths = sorted(p for p in pack_root.rglob("*") if p.is_file() and p != pack_root / MANIFEST_NAME)
     manifest = pd.DataFrame(
         {
-            "path": [p.relative_to(pack_root).as_posix() for p in paths],
-            "size_bytes": [p.stat().st_size for p in paths],
-            "sha256": [sha256_of(p) for p in paths],
+            "path": pd.Series([p.relative_to(pack_root).as_posix() for p in paths], dtype=object),
+            "size_bytes": pd.Series([p.stat().st_size for p in paths], dtype="int64"),
+            "sha256": pd.Series([sha256_of(p) for p in paths], dtype=object),
         }
     )
     manifest.to_csv(pack_root / MANIFEST_NAME, index=False, lineterminator="\n")

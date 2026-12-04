@@ -276,3 +276,21 @@ def test_without_a_lidar_source_the_organiser_pack_has_fastlog_only(tmp_path: Pa
 
     assert len(manifests["organiser_only"]) == 2 * 3 * 6
     assert not (tmp_path / "out" / "organiser_only" / "lidar_data").exists()
+
+
+def test_a_pack_left_empty_by_allow_missing_gets_an_empty_manifest(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """With ``allow_missing`` a pack can end up with no files, e.g. a participant-only build; that must not crash."""
+    filestore = tmp_path / "source" / "Filestore"
+    _write_sources(filestore, participant_files(SMALL_PAIRS))
+
+    with caplog.at_level("INFO"):
+        manifests = make_scoring_datapack(
+            source_filestore=filestore, out_dir=tmp_path / "out", pairs=SMALL_PAIRS, allow_missing=True
+        )
+
+    assert len(manifests["participant"]) == 2 * 3 * 17
+    assert manifests["organiser_only"].empty
+    assert pd.read_csv(tmp_path / "out" / "organiser_only" / MANIFEST_NAME).empty
+    assert "organiser_only: 0 turbine-days, 0 files (0 of them LiDAR), 0 bytes" in caplog.text

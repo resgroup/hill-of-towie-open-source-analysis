@@ -145,9 +145,9 @@ def baseline_training_scores(
                 end_excl=end_excl,
                 allow_missing_days=True,
             ),
-            pair,
+            pair=pair,
         )
-        truth = training_truth_from_minutes(minutes, pair)
+        truth = training_truth_from_minutes(pair, minute_df=minutes)
         scored = scored_minutes(truth)["power"]
         baselines = {
             COPY_UPSTREAM: copy_upstream_predictions(minutes),
@@ -156,7 +156,7 @@ def baseline_training_scores(
             ),
         }
         for baseline, predictions in baselines.items():
-            terms = score_training(predictions, truth)
+            terms = score_training(predictions, truth=truth)
             rows.append(
                 {
                     "pair": name,

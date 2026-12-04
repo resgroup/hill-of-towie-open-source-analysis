@@ -46,7 +46,7 @@ def load_zx_lidar_10min_data(  # noqa: C901
         files_to_read.append((fname, expected_date))
     logger.info("Reading %d parquet files from %s", len(files_to_read), lidar_dir)
     dfs = []
-    for fname, expected_date in tqdm(files_to_read, desc=f"Reading {lidar_unit_id} 10-min parquet files"):
+    for fname, expected_date in tqdm(files_to_read, desc=f"Reading {lidar_unit_id} 10-min parquet files", disable=None):
         _df = read_parquet(fname)
         _df = _df.drop(columns=[x for x in _df.columns if x.startswith("Checksum")])
         # find a good timestamp column
@@ -170,7 +170,7 @@ MIN_AIR_DENSITY_KGPM3 = 0.9
 MAX_AIR_DENSITY_KGPM3 = 1.4
 
 
-def load_zx_lidar_fl_data(  # noqa: C901, PLR0912, PLR0913
+def load_zx_lidar_fl_data(  # noqa: C901, PLR0912, PLR0913, PLR0915
     *,
     data_dir: Path,
     lidar_unit_id: str,
@@ -205,12 +205,12 @@ def load_zx_lidar_fl_data(  # noqa: C901, PLR0912, PLR0913
     ]
     logger.info("Reading %d fastlog parquet files from %s", len(file_paths), lidar_dir)
     dfs = []
-    for file_path in tqdm(file_paths, desc=f"Reading {lidar_unit_id} fastlog parquet files"):
+    missing = []
+    for file_path in tqdm(file_paths, desc=f"Reading {lidar_unit_id} fastlog parquet files", disable=None):
         try:
             _df = read_parquet(file_path)
         except FileNotFoundError:
-            msg = f"File {file_path} not found."
-            logger.warning(msg)
+            missing.append(file_path.name)
             continue
         _df = _df.drop(columns=[x for x in _df.columns if x.startswith("Checksum")])
         # find a good timestamp column
@@ -233,6 +233,10 @@ def load_zx_lidar_fl_data(  # noqa: C901, PLR0912, PLR0913
             )
             raise ValueError(msg)
         dfs.append(_df)
+    if missing:
+        logger.warning(
+            "%d of %d fastlog files not found in %s, e.g. %s", len(missing), len(file_paths), lidar_dir, missing[0]
+        )
     return_df = pd.concat(dfs).set_index("timestamp", drop=True) if dfs else pd.DataFrame()
     if return_df.empty:
         return return_df
@@ -273,7 +277,7 @@ def load_zx_lidar_fl_data(  # noqa: C901, PLR0912, PLR0913
 _MIN_FIT_POINTS = 2
 
 
-def extract_data(df: pd.DataFrame, prefix: str) -> pd.DataFrame:
+def extract_data(df: pd.DataFrame, *, prefix: str) -> pd.DataFrame:
     """Return a sub-DataFrame of the columns whose name starts with `prefix`.
 
     Column names are replaced with the height in metres parsed from the original
@@ -296,8 +300,8 @@ def add_shear_and_veer(df: pd.DataFrame) -> pd.DataFrame:
     ws_prefix = "Horizontal Wind Speed (m/s)"
     wd_prefix = "Wind Direction (deg)"
 
-    ws = extract_data(df, ws_prefix)
-    wd = extract_data(df, wd_prefix)
+    ws = extract_data(df, prefix=ws_prefix)
+    wd = extract_data(df, prefix=wd_prefix)
     df["Vertical Wind Shear Exponent"], df["Normalised Mean Shear Fit Residuals"] = calculate_shear(ws)
     df["Vertical Wind Veer"], df["Vertical Wind Veer R Squared"] = calculate_veer(wd)
     return df

@@ -362,10 +362,10 @@ class TestPublicLidarDownload:
 class TestExtractData:
     def test_columns_are_heights_sorted_ascending(self) -> None:
         df = _profile_frame([[1.0, 2.0, 3.0]], [[10.0, 20.0, 30.0]], heights=[100, 38, 58])
-        ws = extract_data(df, "Horizontal Wind Speed (m/s)")
+        ws = extract_data(df, prefix="Horizontal Wind Speed (m/s)")
         assert ws.columns.tolist() == [38.0, 58.0, 100.0]
         assert ws.iloc[0].tolist() == [2.0, 3.0, 1.0]
-        wd = extract_data(df, "Wind Direction (deg)")
+        wd = extract_data(df, prefix="Wind Direction (deg)")
         assert wd.columns.tolist() == [38.0, 58.0, 100.0]
 
 

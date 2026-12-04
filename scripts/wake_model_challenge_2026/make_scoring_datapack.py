@@ -213,7 +213,10 @@ def write_manifest(pack_root: Path) -> pd.DataFrame:
     One row per file, sorted by path: the path relative to ``pack_root`` with forward slashes, its size in bytes
     and its sha256. The columns have the same types when the pack is empty.
     """
-    paths = sorted(p for p in pack_root.rglob("*") if p.is_file() and p != pack_root / MANIFEST_NAME)
+    paths = sorted(
+        (p for p in pack_root.rglob("*") if p.is_file() and p != pack_root / MANIFEST_NAME),
+        key=lambda p: p.relative_to(pack_root).as_posix(),
+    )
     manifest = pd.DataFrame(
         {
             "path": pd.Series([p.relative_to(pack_root).as_posix() for p in paths], dtype=object),

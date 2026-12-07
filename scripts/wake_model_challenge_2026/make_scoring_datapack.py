@@ -9,6 +9,7 @@ made on two machines can be compared:
   are never in it. With ``--lidar-source``, ``participant/lidar_data/timeseries/<unit>/`` holds the
   ``PARTICIPANT_LIDARS``: the ZXTM on T07 for the periods where T07 is the upstream turbine, when it looks at T07's
   inflow, and the 10-minute files of the ZX300 ground LiDAR, which stands near T11, for T11's periods.
+  ``participant/README.md`` says what the pack holds.
 - ``organiser_only/``: what ``make_scoring_truth.py`` needs beyond the participant pack. Not for participants.
   ``turbine_fastlog/Filestore/FL/HOT/...`` holds each pair's DOWNSTREAM turbine on the same days, with the
   ``ORGANISER_TAGS``: the tags the truth builder reads (``minute_data.MINUTE_TAGS``). With ``--lidar-source``,
@@ -57,7 +58,7 @@ import argparse
 import hashlib
 import logging
 import shutil
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from pathlib import Path
 from typing import Literal
 
@@ -107,6 +108,14 @@ ZX300_UNIT_ID = "2428"
 PARTICIPANT_LIDARS = {"T07": (ZXTM_UNIT_ID, ZXTM_FILE_PREFIXES), "T11": (ZX300_UNIT_ID, ("Wind10_",))}
 PARTICIPANT_LIDAR_MARGIN = MAX_LEAD + LOAD_MARGIN
 MANIFEST_NAME = "manifest.csv"
+README_NAME = "README.md"
+INSTRUCTIONS_URL = "https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/scripts/wake_model_challenge_2026/README.md"
+LIDAR_DESCRIPTIONS = {
+    ZXTM_UNIT_ID: "the ZXTM nacelle LiDAR on T07, high-resolution and 10-minute files. T07 is the upstream turbine "
+    "in these periods, so it measures the wind arriving at T07",
+    ZX300_UNIT_ID: "the ZX300 ground LiDAR about 280 m north of T11, 10-minute files. It measures wind speed and "
+    "direction at eleven heights, so it gives shear and veer",
+}
 ONE_DAY = pd.Timedelta(days=1)
 
 Role = Literal["upstream", "downstream"]
@@ -274,6 +283,60 @@ def write_manifest(pack_root: Path) -> pd.DataFrame:
     return manifest
 
 
+def _pair_names(pairs: Sequence[TurbinePair], *, upstream: str) -> str:
+    return ", ".join(pair.name.replace("->", " -> ") for pair in pairs if pair.upstream == upstream)
+
+
+def participant_readme(pairs: Sequence[TurbinePair] = PAIRS, *, lidar_units: Collection[str]) -> str:
+    """Return the text of the participant pack's ``README_NAME``: what each folder holds and for which pairs.
+
+    ``lidar_units`` are the LiDAR units the pack has files of; the others are not mentioned.
+    """
+    lidars = [
+        (unit_id, _pair_names(pairs, upstream=wtg))
+        for wtg, (unit_id, _) in PARTICIPANT_LIDARS.items()
+        if unit_id in lidar_units
+    ]
+    upstream_wtgs = list(dict.fromkeys(pair.upstream for pair in pairs))
+    lines = [
+        "# Hill of Towie wake steering challenge: scoring-day inputs",
+        "",
+        f"These are the inputs for the scoring periods. The participant instructions are at {INSTRUCTIONS_URL}",
+        "",
+        "## `turbine_fastlog/Filestore/FL/HOT/<station>/<date>/`",
+        "",
+        "1 Hz data of each pair's upstream turbine, in the layout of the public datapack's fastlog: every day of "
+        f"its periods, the day before and the day after, with {len(PARTICIPANT_TAGS)} tags.",
+        "",
+        *(
+            f"- {wtg} (station {int(wtg[1:]) + SERIAL_OFFSET}): {_pair_names(pairs, upstream=wtg)}"
+            for wtg in upstream_wtgs
+        ),
+        "",
+    ]
+    if lidars:
+        lines += [
+            "## `lidar_data/timeseries/<unit>/`",
+            "",
+            "LiDAR data on the wind arriving at the upstream turbine of the pairs listed below, in the layout of "
+            "the public datapack's `lidar_data`, for each of their periods and the hour either side. It is an "
+            "input: use it or not.",
+            "",
+            *(f"- `{unit_id}`, for {names}: {LIDAR_DESCRIPTIONS[unit_id]}." for unit_id, names in lidars),
+            "",
+        ]
+    lines += [
+        "## Not here",
+        "",
+        "The downstream turbines, every other turbine, the toggle, wake steering offset and yaw target tags, and "
+        "the ZXTM in the periods where its values are what you predict.",
+        "",
+        f"`{MANIFEST_NAME}` lists every file with its size and sha256.",
+        "",
+    ]
+    return "\n".join(lines)
+
+
 def _copy(files: Iterable[Path], *, source_root: Path, dest_root: Path) -> None:
     for file in files:
         dest = dest_root / file
@@ -283,10 +346,11 @@ def _copy(files: Iterable[Path], *, source_root: Path, dest_root: Path) -> None:
 
 def _summary(name: str, manifest: pd.DataFrame) -> str:
     in_filestore = manifest["path"].str.startswith(FILESTORE_SUBDIR.as_posix())
+    in_lidar = manifest["path"].str.startswith(LIDAR_SUBDIR.as_posix())
     n_turbine_days = manifest.loc[in_filestore, "path"].str.rsplit("/", n=1).str[0].nunique()
     return (
         f"{name}: {n_turbine_days} turbine-days, {len(manifest)} files "
-        f"({int((~in_filestore).sum())} of them LiDAR), {int(manifest['size_bytes'].sum()):,} bytes"
+        f"({int(in_lidar.sum())} of them LiDAR), {int(manifest['size_bytes'].sum()):,} bytes"
     )
 
 
@@ -328,8 +392,15 @@ def make_scoring_datapack(
             msg = f"{len(missing)} source files are missing:\n{listing}"
             raise FileNotFoundError(msg)
         logger.warning("%d source files are missing and are left out:\n%s", len(missing), listing)
+    lidar_units = set()
     for root, subdir, source, files in jobs:
-        _copy([file for file in files if (source / file).is_file()], source_root=source, dest_root=root / subdir)
+        present = [file for file in files if (source / file).is_file()]
+        _copy(present, source_root=source, dest_root=root / subdir)
+        if root == participant_root and subdir == LIDAR_SUBDIR:
+            lidar_units = {file.parts[1] for file in present}
+    participant_root.mkdir(parents=True, exist_ok=True)
+    readme = participant_readme(pairs, lidar_units=lidar_units)
+    (participant_root / README_NAME).write_text(readme, encoding="utf-8", newline="\n")
     manifests = {}
     for name, root in ((PARTICIPANT_DIR, participant_root), (ORGANISER_DIR, organiser_root)):
         root.mkdir(parents=True, exist_ok=True)

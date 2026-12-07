@@ -1,14 +1,24 @@
 # Hill of Towie wake steering challenge: participant instructions
 
 Hill of Towie (HOT) is a 21-turbine wind farm in Scotland where some turbines steer their wakes away from a
-downstream neighbour by yawing off the wind. The challenge is to predict what a downstream turbine does (and where there is LiDAR, what the wind speed is) from its
-upstream neighbour's data alone.
+downstream neighbour by yawing off the wind. The challenge is to predict what a downstream turbine does (and
+where there is LiDAR in the wake, what the wind speed is) from its upstream neighbour's data. For two of the
+upstream turbines, T07 and T11, you also get LiDAR measurements of the wind arriving at them.
 
 ## The task
 
 Each scoring case is a pair: an **upstream turbine** and a **downstream turbine** in its wake. For each of ten
 scoring periods you are given 1 Hz data from the pair's upstream turbine and nothing from any other turbine. For
-two of the upstream turbines there is also LiDAR data on the wind arriving at them. For every minute of every period, predict:
+the three pairs with T07 or T11 upstream you are also given LiDAR data on the wind arriving at the upstream
+turbine, to use as an input if you want it (see [Scoring-day inputs](#scoring-day-inputs)):
+
+| Upstream turbine | Pairs | Scoring-day inputs |
+|---|---|---|
+| T03 | T03 → T07 | T03's 1 Hz data |
+| T11 | T11 → T14 | T11's 1 Hz data and the ZX300 ground LiDAR near T11 (wind speed and direction at eleven heights) |
+| T07 | T07 → T08, T07 → T04 | T07's 1 Hz data and the ZXTM nacelle LiDAR on T07, which looks at T07's inflow |
+
+For every minute of every period, predict:
 
 - the minute-mean power of the pair's **downstream turbine**, in kW;
 - for the T03 → T07 pair only, the minute-mean line-of-sight (LOS) wind speed of two beams of the nacelle LiDAR
@@ -89,7 +99,7 @@ unsteered wake only.
 
 > **Placeholder:** the download location of the scoring-day inputs will be added here before the challenge opens.
 
-Two folders. The first is `turbine_fastlog/Filestore/FL/HOT/<station number>/<date>/`, in the same layout and file
+Two folders and a `README.md` that lists what they hold. The first is `turbine_fastlog/Filestore/FL/HOT/<station number>/<date>/`, in the same layout and file
 format as the datapack fastlog. It holds the upstream turbine's files for its own periods: T03 (station 2304512) for the
 T03 → T07 days, T11 (2304520) for the T11 → T14 days and T07 (2304516) for the T07 → T08 and T07 → T04 days.
 The station number is the turbine number plus 2304509.
@@ -417,7 +427,8 @@ from hot_open.wake_model_challenge.minute_data import scoring_minute_df
 minutes = scoring_minute_df(fastlog_dirs=[Path("<scoring inputs>/turbine_fastlog/Filestore")])
 ```
 
-Inputs for a minute may use the upstream turbine's data from before and after that minute. `lead=` and `trail=`
+Inputs for a minute may use the upstream turbine's data, and the LiDAR data where it is given, from before and
+after that minute. `lead=` and `trail=`
 add up to an hour of minutes before and after each period; the `in_period` column then marks the submission
 minutes. The table stacks the ten periods one after another and `period_start` says which period a row belongs
 to, so shift or roll within a period, or one period's rows take values from its neighbour:

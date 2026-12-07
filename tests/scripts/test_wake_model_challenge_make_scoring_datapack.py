@@ -12,6 +12,7 @@ from scripts.wake_model_challenge_2026.make_scoring_datapack import (
     MANIFEST_NAME,
     ORGANISER_TAGS,
     PARTICIPANT_TAGS,
+    README_NAME,
     WITHHELD_TAGS,
     fastlog_days,
     make_scoring_datapack,
@@ -20,6 +21,7 @@ from scripts.wake_model_challenge_2026.make_scoring_datapack import (
     participant_files,
     participant_lidar_days,
     participant_lidar_files,
+    participant_readme,
     period_days,
     turbine_days,
     zxtm_days,
@@ -185,6 +187,7 @@ def test_copies_the_listed_files_byte_for_byte_and_nothing_else(tmp_path: Path) 
     organiser_store = out / "organiser_only" / "turbine_fastlog" / "Filestore"
     assert files_under(out / "participant") == {
         Path(MANIFEST_NAME),
+        Path(README_NAME),
         *(Path("turbine_fastlog/Filestore") / file for file in participant_files(SMALL_PAIRS)),
         *(Path("lidar_data") / file for file in participant_lidar_files(SMALL_PAIRS)),
     }
@@ -227,7 +230,7 @@ def test_manifest_lists_every_file_with_its_size_and_sha256(tmp_path: Path) -> N
     assert manifest["path"].is_monotonic_increasing
     assert len(participant_files(SMALL_PAIRS)) == 2 * 3 * 17
     assert len(participant_lidar_files(SMALL_PAIRS)) == 2 * 2
-    assert len(manifest) == 2 * 3 * 17 + 2 * 2
+    assert len(manifest) == 2 * 3 * 17 + 2 * 2 + 1
     row = manifest[manifest["path"].str.startswith("turbine_fastlog/")].iloc[0]
     content = (tmp_path / "a" / "participant" / row["path"]).read_bytes()
     assert row["path"].startswith("turbine_fastlog/Filestore/FL/HOT/2304512/2026-08-31/")
@@ -263,7 +266,7 @@ def test_missing_source_files_stop_the_run_before_anything_is_copied(
             allow_missing=True,
         )
     assert "3 source files are missing" in caplog.text
-    assert len(manifests["participant"]) == 2 * 3 * 17 - 1 + 2 * 2
+    assert len(manifests["participant"]) == 2 * 3 * 17 - 1 + 2 * 2 + 1
     assert len(manifests["organiser_only"]) == 2 * 3 * 6 - 1 + 4 - 1
 
 
@@ -298,7 +301,7 @@ def test_a_pack_left_empty_by_allow_missing_gets_an_empty_manifest(
             source_filestore=filestore, out_dir=tmp_path / "out", pairs=SMALL_PAIRS, allow_missing=True
         )
 
-    assert len(manifests["participant"]) == 2 * 3 * 17
+    assert len(manifests["participant"]) == 2 * 3 * 17 + 1
     assert manifests["organiser_only"].empty
     assert pd.read_csv(tmp_path / "out" / "organiser_only" / MANIFEST_NAME).empty
     assert "organiser_only: 0 turbine-days, 0 files (0 of them LiDAR), 0 bytes" in caplog.text
@@ -331,3 +334,33 @@ def test_refuses_a_participant_pack_holding_the_zxtm_on_a_day_it_is_scored() -> 
 
     with pytest.raises(ValueError, match="ZXTM on days it is scored: 2026-09-01"):
         participant_lidar_files(pairs)
+
+
+def test_participant_readme_says_which_pairs_get_lidar_inputs(tmp_path: Path) -> None:
+    """A participant opening the pack must see that the T07 and T11 pairs come with LiDAR inputs, and which."""
+    readme = participant_readme(lidar_units={"5060", "2428"})
+
+    assert "- `5060`, for T07 -> T08, T07 -> T04: the ZXTM nacelle LiDAR on T07" in readme
+    assert "- `2428`, for T11 -> T14: the ZX300 ground LiDAR" in readme
+    assert "- T03 (station 2304512): T03 -> T07" in readme
+    assert "lidar_data" not in participant_readme(lidar_units=set())
+    assert "`2428`" not in participant_readme(lidar_units={"5060"})
+    filestore, lidar = _source(tmp_path)
+    make_scoring_datapack(source_filestore=filestore, out_dir=tmp_path / "out", lidar_source=lidar, pairs=SMALL_PAIRS)
+    written = (tmp_path / "out" / "participant" / README_NAME).read_text(encoding="utf-8")
+    assert written == participant_readme(SMALL_PAIRS, lidar_units={"5060"})
+    assert "- `5060`, for T07 -> T08:" in written
+    assert "`2428`" not in written
+
+
+def test_participant_readme_leaves_out_lidar_that_was_not_copied(tmp_path: Path) -> None:
+    """With ``allow_missing`` and no LiDAR files at the source, the README must not promise a ``lidar_data`` folder."""
+    filestore, lidar = _source(tmp_path)
+    for file in participant_lidar_files(SMALL_PAIRS):
+        (lidar / file).unlink()
+
+    make_scoring_datapack(
+        source_filestore=filestore, out_dir=tmp_path / "out", lidar_source=lidar, pairs=SMALL_PAIRS, allow_missing=True
+    )
+
+    assert "lidar_data" not in (tmp_path / "out" / "participant" / README_NAME).read_text(encoding="utf-8")

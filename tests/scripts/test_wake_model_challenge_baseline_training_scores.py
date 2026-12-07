@@ -8,13 +8,15 @@ pytest.importorskip("floris")
 from hot_open.wake_model_challenge import minute_data
 from hot_open.wake_model_challenge import truth as truth_module
 from hot_open.wake_model_challenge.minute_data import POWER_COL, WD_COL
-from hot_open.wake_model_challenge.zxtm import HUB_HEIGHT_M, LOS_RANGE_M, SEGMENT_LEVELS
+from hot_open.wake_model_challenge.scoring import PAIRS_BY_NAME
+from hot_open.wake_model_challenge.zxtm import HUB_HEIGHT_M, LOS_RANGE_M, SEGMENT_LEVELS, write_zxtm_minute_means
 from scripts.wake_model_challenge_2026.baseline_training_scores import (
     COPY_UPSTREAM,
     FLORIS_EXAMPLE,
     baseline_training_scores,
     markdown_table,
 )
+from scripts.wake_model_challenge_2026.make_kaggle_data import ZXTM_FILE, train_file, train_minute_df, write_table
 from tests.synthetic_fastlog import PAD, one_hz_fl_df
 
 START = pd.Timestamp("2026-02-20 01:00", tz="UTC")
@@ -61,6 +63,38 @@ def test_baselines_are_scored_on_the_same_minutes_of_a_training_period(
     assert floris["lr_rmse_pct_points"] > 0
     table = markdown_table(scores).splitlines()
     assert table[2] == "| T03 → T07 | copy upstream | 0.250 | 10 | 15.4 pp | 1 |"
+
+
+def test_baselines_score_the_same_from_the_kaggle_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With ``kaggle_dir`` the scores must be those of the 1 Hz route, without loading any fastlog."""
+    monkeypatch.setenv("HOT_OPEN_FILESTORE_DIR", str(tmp_path))
+    fl_df = one_hz_fl_df(wtgs=["T03", "T07"], start=START, n_minutes=N_MINUTES)
+    fl_df[("T07", POWER_COL)] = 600.0
+    los = pd.DataFrame(
+        {(LOS_RANGE_M, HUB_HEIGHT_M, "Left"): 7.0, (LOS_RANGE_M, HUB_HEIGHT_M, "Right"): 6.0},
+        index=pd.date_range(START - PAD, END_EXCL + PAD, freq="1min", inclusive="left"),
+    )
+    los.columns = los.columns.set_names(SEGMENT_LEVELS)
+    monkeypatch.setattr(minute_data, "load_period_fl_df", lambda *_, **__: fl_df)
+    monkeypatch.setattr(truth_module, "load_zxtm_minute_df", lambda **_: los)
+    kwargs = {"metadata_df": METADATA, "start_dt": START, "end_dt_excl": END_EXCL, "pair_names": ("T03->T07",)}
+    expected = baseline_training_scores(**kwargs)
+    pair = PAIRS_BY_NAME["T03->T07"]
+    write_table(
+        train_minute_df(pair, start_dt=START, end_dt_excl=END_EXCL, los_minutes=los), tmp_path / train_file(pair)
+    )
+    write_zxtm_minute_means(los, tmp_path / ZXTM_FILE)
+
+    def no_fastlog(*_: object, **__: object) -> pd.DataFrame:
+        msg = "the Kaggle route must not load fastlog"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(minute_data, "load_period_fl_df", no_fastlog)
+    monkeypatch.setattr(truth_module, "load_zxtm_minute_df", no_fastlog)
+
+    scores = baseline_training_scores(**kwargs, kaggle_dir=tmp_path)
+
+    pd.testing.assert_frame_equal(scores, expected)
 
 
 def test_markdown_table_leaves_the_lr_cells_empty_for_a_pair_without_lidar() -> None:

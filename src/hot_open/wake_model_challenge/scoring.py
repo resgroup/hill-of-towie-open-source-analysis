@@ -26,7 +26,8 @@ turbine's periods, and one L-R term, the RMSE over blocks::
 
 Lower is better. The normalisers are about the errors of a model that ignores steering on T03 -> T07, so about 1
 is no better than ignoring steering there. ``overall_score`` is this formula, ``score_training`` gives the terms
-for any truth frame and ``score_training_by`` for groups of its minutes.
+for any truth frame and ``score_training_by`` for groups of its minutes. ``score_training_10min`` is an approximate
+check for a pair whose downstream turbine only has 10-minute power in the datapack.
 
 Usage::
 
@@ -122,6 +123,8 @@ LR_WEIGHT = 0.25
 LIDAR_BLOCK = "10min"
 MIN_LIDAR_MINUTES_PER_BLOCK = 5
 LIDAR_MINUTES_COL = "lidar_minutes"
+UPSTREAM_SCORED_MINUTES_COL = "upstream_scored_minutes"
+MIN_UPSTREAM_SCORED_MINUTES_PER_10MIN = 8
 
 TIMESTAMP_COL = "timestamp_utc"
 PAIR_COL = "pair"
@@ -418,6 +421,52 @@ def score_training_by(
         msg = "no scored minutes"
         raise ValueError(msg)
     return groups
+
+
+def score_training_10min(
+    predictions: pd.DataFrame,
+    *,
+    truth_10min: pd.DataFrame,
+    min_scored_minutes: int = MIN_UPSTREAM_SCORED_MINUTES_PER_10MIN,
+) -> dict[str, float | int]:
+    """Return an approximate power RMSE of 10-minute ``predictions`` against ``truth.training_truth_10min``.
+
+    For a pair without 1 Hz downstream power, such as T07 -> T08. ``predictions`` has ``DOWNSTREAM_POWER_COL`` on
+    ``truth_10min``'s index: 10-minute means of a model's minute predictions, say. A block is scored when at least
+    ``min_scored_minutes`` of its minutes pass the upstream part of the scored-minute filter and the downstream
+    turbine makes power. The error is as for a minute, (predicted - measured) / upstream power clipped to
+    +/- ``MAX_ABS_POWER_ERROR``, on 10-minute means. It is not the challenge's power term: that is per minute and
+    needs the downstream turbine's normal-operation flag, which 10-minute data does not give. The result has
+    ``power_rmse_10min_<upstream>`` and ``power_blocks_10min_<upstream>``. ``ValueError`` is raised for more than
+    one pair, a missing or non-finite prediction on a scored block, or no scored block.
+    """
+    if DOWNSTREAM_POWER_COL not in predictions.columns:
+        msg = f"predictions are missing the {DOWNSTREAM_POWER_COL} column"
+        raise ValueError(msg)
+    truth = _utc_index(truth_10min)
+    pair_names = truth[PAIR_COL].unique().tolist()
+    if len(pair_names) != 1:
+        msg = f"truth_10min must hold one pair, got {pair_names}"
+        raise ValueError(msg)
+    predicted = pd.to_numeric(_utc_index(predictions)[DOWNSTREAM_POWER_COL], errors="coerce").reindex(truth.index)
+    scored = (
+        truth[UPSTREAM_SCORED_MINUTES_COL].ge(min_scored_minutes)
+        & truth[UPSTREAM_POWER_COL].gt(MIN_UPSTREAM_POWER_KW)
+        & truth[DOWNSTREAM_POWER_COL].gt(0)
+    )
+    if not scored.any():
+        msg = "no scored blocks"
+        raise ValueError(msg)
+    not_finite = scored & ~np.isfinite(predicted.to_numpy(dtype=float))
+    if not_finite.any():
+        msg = f"predictions are missing or not finite on {int(not_finite.sum())} scored blocks"
+        raise ValueError(msg)
+    error = (predicted[scored] - truth.loc[scored, DOWNSTREAM_POWER_COL]) / truth.loc[scored, UPSTREAM_POWER_COL]
+    upstream = PAIRS_BY_NAME[pair_names[0]].upstream
+    return {
+        f"power_rmse_10min_{upstream}": _rmse(error.clip(-MAX_ABS_POWER_ERROR, MAX_ABS_POWER_ERROR)),
+        f"power_blocks_10min_{upstream}": int(scored.sum()),
+    }
 
 
 def _score_terms(predictions: pd.DataFrame, truth: pd.DataFrame) -> dict[str, float | int]:

@@ -36,6 +36,7 @@ from hot_open.wake_model_challenge.scoring import (
     TRUTH_COLS,
     UPSTREAM_NORMAL_COL,
     UPSTREAM_POWER_COL,
+    UPSTREAM_SCORED_MINUTES_COL,
     UPSTREAM_WD_COL,
     UPSTREAM_WS_COL,
     TurbinePair,
@@ -45,7 +46,6 @@ from hot_open.wake_model_challenge.zxtm import HUB_HEIGHT_M, LOS_RANGE_M, NoZxtm
 logger = logging.getLogger(__name__)
 
 PUBLIC_DATA_END_EXCL = pd.Timestamp("2026-05-01", tz="UTC")
-UPSTREAM_SCORED_MINUTES_COL = "upstream_scored_minutes"
 SCADA_POWER_COL = "wtc_ActPower_mean"
 MINUTES_PER_TEN_MINUTES = 10
 

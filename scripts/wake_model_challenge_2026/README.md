@@ -45,6 +45,8 @@ Everything except the FLORIS worked example runs from the `hot-open` package, wh
 pip install hot-open
 ```
 
+These instructions are for version 0.5.1 or later.
+
 or, with [uv](https://docs.astral.sh/uv/), in a new project folder (name the Python version, or uv may pick one
 that is too new):
 
@@ -359,7 +361,7 @@ this repository:
 
 | Module | What it gives you |
 |---|---|
-| `scoring` | The pairs, periods and filter constants; `submission_template`, `write_submission`, `read_submission`; `score_training`, `score_training_by`, `overall_score`. |
+| `scoring` | The pairs, periods and filter constants; `submission_template`, `write_submission`, `read_submission`; `score_training`, `score_training_by`, `score_training_10min`, `overall_score`. |
 | `minute_data` | `scoring_minute_df`: one row per submission minute from the scoring-day inputs, with the free-stream inputs, the upstream turbine's power and yaw misalignment (in the same `upstream_…` columns whichever turbine is upstream), and whether the minute passes the upstream part of the scored-minute filter. `lead=` and `trail=` add up to an hour of minutes before and after each period. `upstream_minute_df` does the same for any one period, and `minute_df_for_period` builds the minute table for any turbines over a period of any length. |
 | `layout` | `turbine_xy`: turbine positions in metres, true north up; `aligned_wind_direction_and_distance` for a pair. |
 | `zxtm` | `probe_points`: where the ZXTM values are measured, for any wake model to sample, and `probe_points_for_yaws` for many yaw directions (one per minute, say) in one frame; `los_magnitude`; the measured minute means, with `write_zxtm_minute_means` and `read_zxtm_minute_means` to save and reload them. |
@@ -507,8 +509,19 @@ score_training(predictions, truth=truth)
 - It needs 1 Hz data from both turbines of the pair, so it works for T03 → T07, T11 → T14 and T07 → T04. T08
   has no 1 Hz power in the datapack. For T07 → T08, `training_truth_10min` gives T08's 10-minute SCADA power beside
   10-minute means of T07's wind direction, wind speed and power, and how many of the ten minutes pass T07's part
-  of the scored-minute filter. Whether T08 operated normally is not known at that resolution, and there is no
-  10-minute power score: power is scored per minute. T07 does not steer in the datapack period.
+  of the scored-minute filter. Whether T08 operated normally is not known at that resolution, so the challenge's
+  power term, which is per minute, cannot be computed for this pair. `score_training_10min` gives an approximate
+  check instead: the same capped error on 10-minute means, over the blocks where at least 8 of the ten minutes pass
+  T07's part of the filter and T08 makes power. Copying T07 scores 0.409 on it over January to April (545 blocks).
+  T07 does not steer in the datapack period.
+
+  ```python
+  from hot_open.wake_model_challenge.scoring import score_training_10min
+
+  truth_10min = pd.read_parquet("train_T07_T08_10min.parquet")  # or training_truth_10min(...)
+  predictions_10min = minute_predictions[["downstream_power_kW"]].resample("10min").mean()
+  score_training_10min(predictions_10min, truth_10min=truth_10min)
+  ```
 - The period can be months long.
 - The truth has no toggle column. To score toggle-on and toggle-off minutes separately, load the minute table
   once with the toggle tag and build the truth from it with `training_truth_from_minutes`, which does not read the
@@ -615,7 +628,8 @@ night of 2026-02-20 a fitted `k` made the T07 power error larger than `k` = 1. C
 [`baseline_training_scores.py`](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/scripts/wake_model_challenge_2026/baseline_training_scores.py) scores this example's method and the copy of the
 upstream turbine with `score_training` on the datapack, January to April 2026, for the three pairs whose
 downstream turbine has 1 Hz power. Both are scored on the same minutes, with `k` fitted per upstream turbine as in
-the example:
+the example. With `--kaggle-dir <folder>` it reads the [pre-built minute tables](#pre-built-minute-tables) and
+takes a few minutes; without it, it loads the 1 Hz data first:
 
 | Pair | Baseline | Power RMSE | Scored minutes | L−R RMSE | Scored blocks |
 |---|---|---|---|---|---|

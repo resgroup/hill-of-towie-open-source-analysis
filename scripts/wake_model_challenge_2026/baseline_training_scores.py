@@ -13,21 +13,25 @@ The FLORIS baseline is built as in the example, from the upstream turbine's minu
 - a missing TI is filled from its neighbours and a missing yaw misalignment is taken as zero;
 - for T03 -> T07 the ZXTM is assumed to point into T03's wind direction.
 
-The first run loads four months of fastlog for six turbines, which takes a while; see the README.
+The first run loads four months of fastlog for six turbines, which takes a while; see the README. With
+``--kaggle-dir`` the minute tables are read from the challenge's Kaggle data files instead, and only the turbine
+metadata comes from the datapack.
 
 Usage::
 
-    python -m scripts.wake_model_challenge_2026.baseline_training_scores
+    python -m scripts.wake_model_challenge_2026.baseline_training_scores [--kaggle-dir <Kaggle data files>]
 
 Run with ``uv sync --group wake-model-challenge`` first.
 """
 
+import argparse
 import logging
 from pathlib import Path
 
 import pandas as pd
 from floris import FlorisModel
 
+from hot_open.parquet_io import read_parquet
 from hot_open.settings import get_out_dir
 from hot_open.unpack import unpack_local_meta_data
 from hot_open.wake_model_challenge.minute_data import (
@@ -48,7 +52,7 @@ from hot_open.wake_model_challenge.scoring import (
     scored_minutes,
 )
 from hot_open.wake_model_challenge.truth import training_truth_from_minutes
-from hot_open.wake_model_challenge.zxtm import HUB_HEIGHT_M, LOS_RANGE_M
+from hot_open.wake_model_challenge.zxtm import HUB_HEIGHT_M, LOS_RANGE_M, read_zxtm_minute_means
 from scripts.logger import setup_logger
 from scripts.wake_model_challenge_2026.hot_floris import (
     fit_ws_scale,
@@ -56,6 +60,7 @@ from scripts.wake_model_challenge_2026.hot_floris import (
     run_floris_minutes,
     yaw_angles_for,
 )
+from scripts.wake_model_challenge_2026.make_kaggle_data import ZXTM_FILE, train_file
 from scripts.wake_model_challenge_2026.zxtm_probes import modelled_los_minutes
 
 logger = logging.getLogger(__name__)
@@ -131,23 +136,33 @@ def baseline_training_scores(
     start_dt: pd.Timestamp = TRAINING_START,
     end_dt_excl: pd.Timestamp = TRAINING_END_EXCL,
     pair_names: tuple[str, ...] = PAIR_NAMES,
+    kaggle_dir: Path | None = None,
 ) -> pd.DataFrame:
-    """Return one row per pair and baseline with its ``score_training`` terms."""
+    """Return one row per pair and baseline with its ``score_training`` terms.
+
+    The minute tables and the ZXTM minute means are read from the Kaggle data files in ``kaggle_dir`` if it is
+    given, and built from the datapack's 1 Hz data otherwise.
+    """
     fmodel, turbine_names = load_hot_floris_model(metadata_df)
+    los_minutes = read_zxtm_minute_means(kaggle_dir / ZXTM_FILE) if kaggle_dir is not None else None
     rows = []
     for name in pair_names:
         pair = PAIRS_BY_NAME[name]
-        minutes = pair_minute_df(
-            minute_df_for_period(
-                [pair.upstream, pair.downstream],
-                free_stream_wtg=pair.upstream,
-                start_dt=start_dt,
-                end_dt_excl=end_dt_excl,
-                allow_missing_days=True,
-            ),
-            pair=pair,
-        )
-        truth = training_truth_from_minutes(pair, minute_df=minutes)
+        if kaggle_dir is not None:
+            minutes = read_parquet(kaggle_dir / train_file(pair))
+            minutes = minutes.loc[(minutes.index >= start_dt) & (minutes.index < end_dt_excl)]
+        else:
+            minutes = pair_minute_df(
+                minute_df_for_period(
+                    [pair.upstream, pair.downstream],
+                    free_stream_wtg=pair.upstream,
+                    start_dt=start_dt,
+                    end_dt_excl=end_dt_excl,
+                    allow_missing_days=True,
+                ),
+                pair=pair,
+            )
+        truth = training_truth_from_minutes(pair, minute_df=minutes, los_minutes=los_minutes)
         scored = scored_minutes(truth)["power"]
         baselines = {
             COPY_UPSTREAM: copy_upstream_predictions(minutes),
@@ -186,9 +201,13 @@ def markdown_table(scores: pd.DataFrame) -> str:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Score the README baselines on the public datapack.")
+    parser.add_argument("--kaggle-dir", type=Path, default=None, help="folder holding the Kaggle data files")
+    args = parser.parse_args()
+
     out_dir = get_out_dir(dir_name=Path(__file__).stem)
     setup_logger(out_dir / f"{Path(__file__).stem}.log")
-    scores = baseline_training_scores(metadata_df=unpack_local_meta_data())
+    scores = baseline_training_scores(metadata_df=unpack_local_meta_data(), kaggle_dir=args.kaggle_dir)
     out_path = out_dir / "baseline_training_scores.csv"
     logger.info("Writing: %s", out_path)
     scores.to_csv(out_path, index=False)

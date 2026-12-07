@@ -214,7 +214,7 @@ you will compute for the scoring days.
 ### Pre-built minute tables
 
 The challenge's Kaggle page has the minute tables already built, so you can start modelling without loading any
-1 Hz data. They are exactly what the functions above return, written by
+1 Hz data. They hold exactly the values the functions above return, with a `pair` column added, and are written by
 [`make_kaggle_data.py`](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/scripts/wake_model_challenge_2026/make_kaggle_data.py).
 Every table is a parquet file indexed by `timestamp_utc`, the start of the minute in UTC. The files need only
 pandas and pyarrow to read; the package is needed for the scoring functions.
@@ -256,6 +256,8 @@ And to write a submission from `test.parquet`:
 
 ```python
 from pathlib import Path
+
+import pandas as pd
 from hot_open.wake_model_challenge.scoring import submission_template, write_submission
 
 test = pd.read_parquet("test.parquet")

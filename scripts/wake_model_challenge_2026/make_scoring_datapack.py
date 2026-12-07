@@ -319,8 +319,8 @@ def participant_readme(pairs: Sequence[TurbinePair] = PAIRS, *, lidar_units: Col
             "## `lidar_data/timeseries/<unit>/`",
             "",
             "LiDAR data on the wind arriving at the upstream turbine of the pairs listed below, in the layout of "
-            "the public datapack's `lidar_data`, for each of their periods and the hour either side. It is an "
-            "input: use it or not.",
+            "the public datapack's `lidar_data`: whole UTC days, every day that one of their periods or the hour "
+            "either side of it falls on. It is an input: use it or not.",
             "",
             *(f"- `{unit_id}`, for {names}: {LIDAR_DESCRIPTIONS[unit_id]}." for unit_id, names in lidars),
             "",

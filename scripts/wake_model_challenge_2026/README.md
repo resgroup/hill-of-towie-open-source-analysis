@@ -8,7 +8,7 @@ upstream neighbour's data alone.
 
 Each scoring case is a pair: an **upstream turbine** and a **downstream turbine** in its wake. For each of ten
 scoring periods you are given 1 Hz data from the pair's upstream turbine and nothing from any other turbine. For
-every minute of every period, predict:
+two of the upstream turbines there is also LiDAR data on the wind arriving at them. For every minute of every period, predict:
 
 - the minute-mean power of the pair's **downstream turbine**, in kW;
 - for the T03 → T07 pair only, the minute-mean line-of-sight (LOS) wind speed of two beams of the nacelle LiDAR
@@ -89,8 +89,8 @@ unsteered wake only.
 
 > **Placeholder:** the download location of the scoring-day inputs will be added here before the challenge opens.
 
-One folder, `turbine_fastlog/Filestore/FL/HOT/<station number>/<date>/`, in the same layout and file format as the
-datapack fastlog. It holds the upstream turbine's files for its own periods: T03 (station 2304512) for the
+Two folders. The first is `turbine_fastlog/Filestore/FL/HOT/<station number>/<date>/`, in the same layout and file
+format as the datapack fastlog. It holds the upstream turbine's files for its own periods: T03 (station 2304512) for the
 T03 → T07 days, T11 (2304520) for the T11 → T14 days and T07 (2304516) for the T07 → T08 and T07 → T04 days.
 The station number is the turbine number plus 2304509.
 
@@ -105,8 +105,41 @@ The station number is the turbine number plus 2304509.
   the nacelle points. Wake steering by the upstream turbine may or may not be on, and if it is on it may be
   calibrated differently from the open data. The downstream turbine does not steer in its pair's scoring periods.
 
-You get no data from the downstream turbine, from any other turbine or from either LiDAR for the scoring days.
-The 10-minute SCADA in the datapack also ends before them.
+The second folder, `lidar_data/timeseries/<unit>/`, is in the layout of the datapack's `lidar_data` and holds
+LiDAR data that describes the inflow, for two of the upstream turbines. It is there to use as an input if you
+want it, for each period and the hour either side:
+
+- **The ZXTM on T07 (unit 5060) for the T07 → T08 and T07 → T04 periods**, high-resolution and 10-minute files.
+  T07 is the upstream turbine in these periods, so the ZXTM looks at the wind arriving at T07, and it gives a wind
+  speed that does not depend on T07's nacelle anemometer. T07's yaw direction is in the fastlog for these days, so
+  you know where the ZXTM points.
+- **The ZX300 ground LiDAR (unit 2428) for the T11 → T14 periods**, 10-minute files. It stands about 280 m north
+  of T11 and measures wind speed and direction at eleven heights from 17 m to 263 m, so it gives shear and veer.
+  The 58 m columns are at hub height. Each row is indexed by the start of its 10 minutes.
+
+There is no ZXTM data for the T03 → T07 periods, where it is what you predict, and no LiDAR data for T03.
+
+```python
+from hot_open.lidar_helpers import load_zx_lidar_10min_data
+from hot_open.wake_model_challenge.zxtm import load_zxtm_minute_df
+
+lidar_dir = Path("<scoring inputs>/lidar_data")
+zxtm_minutes = load_zxtm_minute_df(
+    start_dt=pd.Timestamp("2026-10-10 19:00", tz="UTC"),
+    end_dt_excl=pd.Timestamp("2026-10-11 01:00", tz="UTC"),
+    lidar_dir=lidar_dir,
+)
+zx300 = load_zx_lidar_10min_data(
+    data_dir=lidar_dir,
+    lidar_unit_id="2428",
+    start_dt=pd.Timestamp("2026-09-10 18:00", tz="UTC"),
+    end_dt_excl=pd.Timestamp("2026-09-11 03:30", tz="UTC"),
+    remove_bad_values=True,
+)
+```
+
+You get no data from the downstream turbine or from any other turbine for the scoring days. The 10-minute SCADA
+in the datapack also ends before them.
 
 To read either the datapack fastlog or the scoring-day inputs at 1 Hz:
 
@@ -218,7 +251,7 @@ you will compute for the scoring days.
 The challenge's Kaggle page has the minute tables already built, so you can start modelling without loading any
 1 Hz data. They hold exactly the values the functions above return, with a `pair` column added, and are written by
 [`make_kaggle_data.py`](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/scripts/wake_model_challenge_2026/make_kaggle_data.py).
-Every table is a parquet file indexed by `timestamp_utc`, the start of the minute in UTC. The files need only
+Every table is a parquet file indexed by `timestamp_utc`, the start of the minute (or of the 10 minutes) in UTC. The files need only
 pandas and pyarrow to read; the package is needed for the scoring functions. The examples read them with the
 package's `read_parquet`, which is `pandas.read_parquet` made safe on Python 3.13, where reading a local file
 the plain way can hang as the interpreter exits.
@@ -230,6 +263,9 @@ the plain way can hang as the interpreter exits.
 | `train_T07_T08_10min.parquet` | `training_truth_10min` for T07 → T08: T08's 10-minute SCADA power beside 10-minute means of T07's values, with 10-minute means of `ti` and `upstream_yaw_misalignment_deg` added. |
 | `train_zxtm_minute_means.parquet` | The ZXTM minute means at every range, height and side, in columns named `<range>\|<height>\|<side>`: the two to predict are `126.0\|59.0\|Left` and `126.0\|59.0\|Right`. `zxtm.read_zxtm_minute_means` reads it with (range, height, side) columns. |
 | `test.parquet` | `scoring_minute_df` with `lead` and `trail` of an hour: the upstream turbine's minute values for every scoring period and the hour either side. The rows with `in_period` are the submission's rows, in the template's order. |
+| `train_zx300_10min.parquet` | The ZX300 ground LiDAR's 10-minute rows for 2026-01-01 to 2026-04-30: wind speed and direction at each height and its met station, numeric columns only, bad values empty. Indexed by the start of the 10 minutes; a block the ZX300 did not measure has no row. |
+| `test_zxtm_minute_means.parquet` | The ZXTM minute means, in the training file's format, for the T07 → T08 and T07 → T04 periods and the hour either side. T07 is the upstream turbine there, so they describe its inflow. |
+| `test_zx300_10min.parquet` | The ZX300 rows, in the training file's format, for the T11 → T14 periods and the hour either side. |
 | `sample_submission.csv` | A valid submission: [the copy of the upstream turbine](#the-simplest-submission-copy-the-upstream-turbine). |
 
 The training tables have the downstream turbine's columns (`downstream_power_kW` is the value to predict) and the
@@ -330,8 +366,9 @@ so pass them the negative of it.
 ### The ZXTM LiDAR on T07
 
 The ZXTM is a continuous-wave LiDAR on T07's nacelle. It scans a cone of 15° half-angle around T07's rotor axis
-and turns with the nacelle, so where it looks depends on T07's yaw direction, which you do not have on scoring
-days. T07's yaw direction will not be released for the scoring days, so you have to assume where the ZXTM points.
+and turns with the nacelle, so where it looks depends on T07's yaw direction, which you do not have in the
+T03 → T07 periods. T07's yaw direction will not be released for those periods, so you have to assume where the
+ZXTM points.
 T07 does not steer in the T03 → T07 periods, so it follows the wind with its normal yaw control; the example
 assumes T07 faces T03's wind direction. Geometry, as confirmed by ZX Lidars and coded in
 `hot_open.wake_model_challenge.zxtm`:

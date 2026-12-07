@@ -18,12 +18,20 @@ from hot_open.wake_model_challenge.scoring import (
     submission_template,
 )
 from hot_open.wake_model_challenge.truth import training_truth_from_minutes
-from hot_open.wake_model_challenge.zxtm import HUB_HEIGHT_M, LOS_RANGE_M, SEGMENT_LEVELS, NoZxtmDataError
+from hot_open.wake_model_challenge.zxtm import (
+    HUB_HEIGHT_M,
+    LOS_RANGE_M,
+    SEGMENT_LEVELS,
+    NoZxtmDataError,
+    read_zxtm_minute_means,
+)
 from scripts.wake_model_challenge_2026 import make_kaggle_data
 from scripts.wake_model_challenge_2026.make_kaggle_data import (
     SAMPLE_SUBMISSION_FILE,
     TEST_FILE,
     TEST_MARGIN,
+    TEST_ZX300_FILE,
+    TEST_ZXTM_FILE,
     ten_minute_df,
     train_minute_df,
     write_table,
@@ -129,13 +137,51 @@ def test_write_table_names_the_index_and_uses_one_time_unit(tmp_path: Path) -> N
     assert str(read_back["period_start"].dtype) == "datetime64[us, UTC]"
 
 
+def _fake_zxtm(*, start_dt: pd.Timestamp, end_dt_excl: pd.Timestamp, **_: object) -> pd.DataFrame:
+    los = pd.DataFrame(
+        {(LOS_RANGE_M, HUB_HEIGHT_M, "Left"): 7.0, (LOS_RANGE_M, HUB_HEIGHT_M, "Right"): 6.0},
+        index=pd.date_range(start_dt, end_dt_excl, freq="1min", inclusive="left"),
+    )
+    los.columns = los.columns.set_names(SEGMENT_LEVELS)
+    return los
+
+
+def _fake_zx300(*, start_dt: pd.Timestamp, end_dt_excl: pd.Timestamp, **_: object) -> pd.DataFrame:
+    index = pd.date_range(start_dt, end_dt_excl, freq="10min", inclusive="left", name="timestamp")
+    return pd.DataFrame({"Horizontal Wind Speed (m/s) at 58m": 8.0, "GPS": "57.5 -3.1"}, index=index)
+
+
+def test_lidar_test_tables_cover_the_periods_each_lidar_is_released_for(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ZXTM table must hold T07-upstream minutes only, never T03 -> T07's, and the ZX300 table T11's blocks."""
+    monkeypatch.setattr(minute_data, "load_period_fl_df", _fake_load)
+    monkeypatch.setattr(make_kaggle_data, "load_zxtm_minute_df", _fake_zxtm)
+    monkeypatch.setattr(make_kaggle_data, "load_zx_lidar_10min_data", _fake_zx300)
+
+    write_test_files(out_dir=tmp_path, scoring_fastlog_dir=tmp_path, scoring_lidar_dir=tmp_path)
+
+    test = read_parquet(tmp_path / TEST_FILE)
+    upstream = test["pair"].str[:3]
+    zxtm = read_zxtm_minute_means(tmp_path / TEST_ZXTM_FILE)
+    assert zxtm.index.name == "timestamp_utc"
+    assert (zxtm.index == test.index[upstream == "T07"]).all()
+    assert zxtm[(LOS_RANGE_M, HUB_HEIGHT_M, "Left")].eq(7.0).all()
+    zx300 = read_parquet(tmp_path / TEST_ZX300_FILE)
+    assert list(zx300.columns) == ["Horizontal Wind Speed (m/s) at 58m"]
+    t11_blocks = test.index[upstream == "T11"].floor("10min").unique()
+    assert (zx300.index == t11_blocks).all()
+
+
 def test_test_files_hold_the_submission_rows_and_a_valid_sample_submission(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The in-period rows of the test table must be the template's rows, and the sample must validate."""
     monkeypatch.setattr(minute_data, "load_period_fl_df", _fake_load)
+    monkeypatch.setattr(make_kaggle_data, "load_zxtm_minute_df", _fake_zxtm)
+    monkeypatch.setattr(make_kaggle_data, "load_zx_lidar_10min_data", _fake_zx300)
 
-    write_test_files(out_dir=tmp_path, scoring_fastlog_dir=tmp_path)
+    write_test_files(out_dir=tmp_path, scoring_fastlog_dir=tmp_path, scoring_lidar_dir=tmp_path)
 
     test = read_parquet(tmp_path / TEST_FILE)
     template = submission_template()

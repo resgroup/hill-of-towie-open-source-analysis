@@ -66,7 +66,7 @@ def test_training_truth_is_in_the_scorer_format(tmp_path: Path, monkeypatch: pyt
     fl_df = _patch_loaders(monkeypatch, wtgs=["T03", "T07"])
     fl_df.loc[START + pd.Timedelta(minutes=2, seconds=30), ("T07", POWER_RED_COL)] = 1.0
 
-    truth = training_truth(pair, start=START, end_excl=END_EXCL, fastlog_dirs=[tmp_path], lidar_dir=tmp_path)
+    truth = training_truth(pair, start_dt=START, end_dt_excl=END_EXCL, fastlog_dirs=[tmp_path], lidar_dir=tmp_path)
 
     assert list(truth.columns) == list(TRUTH_COLS)
     assert truth.index.equals(pd.date_range(START, END_EXCL, freq="1min", inclusive="left"))
@@ -95,18 +95,18 @@ def test_training_truth_leaves_los_empty_for_a_pair_without_lidar(
 
     monkeypatch.setattr(truth_module, "load_zxtm_minute_df", no_zxtm)
 
-    truth = training_truth(PAIRS_BY_NAME["T11->T14"], start=START, end_excl=END_EXCL, fastlog_dirs=[tmp_path])
+    truth = training_truth(PAIRS_BY_NAME["T11->T14"], start_dt=START, end_dt_excl=END_EXCL, fastlog_dirs=[tmp_path])
 
     assert truth[[LEFT_LOS_COL, RIGHT_LOS_COL]].isna().all(axis=None)
     assert (truth[PAIR_COL] == "T11->T14").all()
 
 
 @pytest.mark.parametrize(
-    "end_excl",
+    "end_dt_excl",
     [PUBLIC_DATA_END_EXCL + pd.Timedelta(minutes=1), pd.Timestamp("2026-09-01 04:30", tz="UTC")],
 )
 def test_training_truth_refuses_a_period_after_the_public_datapack(
-    end_excl: pd.Timestamp, monkeypatch: pytest.MonkeyPatch
+    end_dt_excl: pd.Timestamp, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The public function must never build truth past the datapack, whatever data is on disk."""
 
@@ -119,7 +119,10 @@ def test_training_truth_refuses_a_period_after_the_public_datapack(
 
     with pytest.raises(ValueError, match="only built for the public datapack"):
         training_truth(
-            PAIRS_BY_NAME["T03->T07"], start=end_excl - pd.Timedelta(hours=1), end_excl=end_excl, fastlog_dirs=[]
+            PAIRS_BY_NAME["T03->T07"],
+            start_dt=end_dt_excl - pd.Timedelta(hours=1),
+            end_dt_excl=end_dt_excl,
+            fastlog_dirs=[],
         )
 
 
@@ -131,8 +134,8 @@ def test_training_truth_allows_a_period_ending_with_the_datapack(
 
     truth = training_truth(
         PAIRS_BY_NAME["T03->T07"],
-        start=PUBLIC_DATA_END_EXCL - pd.Timedelta(minutes=3),
-        end_excl=PUBLIC_DATA_END_EXCL,
+        start_dt=PUBLIC_DATA_END_EXCL - pd.Timedelta(minutes=3),
+        end_dt_excl=PUBLIC_DATA_END_EXCL,
         fastlog_dirs=[tmp_path],
         lidar_dir=tmp_path,
     )
@@ -148,8 +151,8 @@ def test_training_truth_returns_a_utc_index_for_times_in_another_zone(
 
     truth = training_truth(
         PAIRS_BY_NAME["T03->T07"],
-        start=START.tz_convert("Europe/London"),
-        end_excl=END_EXCL.tz_convert("Asia/Tokyo"),
+        start_dt=START.tz_convert("Europe/London"),
+        end_dt_excl=END_EXCL.tz_convert("Asia/Tokyo"),
         fastlog_dirs=[tmp_path],
         lidar_dir=tmp_path,
     )
@@ -163,8 +166,8 @@ def test_training_truth_needs_timezone_aware_times() -> None:
     with pytest.raises(ValueError, match="timezone-aware"):
         training_truth(
             PAIRS_BY_NAME["T03->T07"],
-            start=pd.Timestamp("2026-02-20 01:00"),
-            end_excl=pd.Timestamp("2026-02-20 02:00"),
+            start_dt=pd.Timestamp("2026-02-20 01:00"),
+            end_dt_excl=pd.Timestamp("2026-02-20 02:00"),
             fastlog_dirs=[],
         )
 
@@ -182,19 +185,21 @@ def test_training_truth_leaves_los_empty_where_the_zxtm_has_no_data(
     monkeypatch.setattr(truth_module, "load_zxtm_minute_df", no_data)
 
     truth = training_truth(
-        PAIRS_BY_NAME["T03->T07"], start=START, end_excl=END_EXCL, fastlog_dirs=[tmp_path], lidar_dir=tmp_path
+        PAIRS_BY_NAME["T03->T07"], start_dt=START, end_dt_excl=END_EXCL, fastlog_dirs=[tmp_path], lidar_dir=tmp_path
     )
 
     assert truth[[LEFT_LOS_COL, RIGHT_LOS_COL]].isna().all(axis=None)
     np.testing.assert_allclose(truth[DOWNSTREAM_POWER_COL], 800.0)
 
 
-def _patch_ten_minute_loaders(monkeypatch: pytest.MonkeyPatch, *, start: pd.Timestamp, n_minutes: int) -> pd.DataFrame:
+def _patch_ten_minute_loaders(
+    monkeypatch: pytest.MonkeyPatch, *, start_dt: pd.Timestamp, n_minutes: int
+) -> pd.DataFrame:
     """Synthetic T07 fastlog in the T07 -> T08 window and T08 10-minute SCADA; returns the fastlog to edit."""
-    fl_df = one_hz_fl_df(wtgs=["T07"], start=start, n_minutes=n_minutes)
+    fl_df = one_hz_fl_df(wtgs=["T07"], start=start_dt, n_minutes=n_minutes)
     fl_df[("T07", WD_COL)] = 275.0
     monkeypatch.setattr(minute_data, "load_period_fl_df", lambda *_, **__: fl_df)
-    scada_index = pd.date_range(start, periods=n_minutes // 10, freq="10min", name="TimeStamp_StartFormat")
+    scada_index = pd.date_range(start_dt, periods=n_minutes // 10, freq="10min", name="TimeStamp_StartFormat")
     scada_df = pd.DataFrame(
         {("T08", "wtc_ActPower_mean"): np.arange(len(scada_index)) * 100.0 + 500.0}, index=scada_index
     )
@@ -207,7 +212,7 @@ def test_training_truth_10min_joins_upstream_minutes_to_downstream_scada(
 ) -> None:
     """T08 has no 1 Hz power, so its 10-minute SCADA power sits beside 10-minute means of T07's minutes."""
     start = pd.Timestamp("2026-02-20 01:00", tz="UTC")
-    fl_df = _patch_ten_minute_loaders(monkeypatch, start=start, n_minutes=30)
+    fl_df = _patch_ten_minute_loaders(monkeypatch, start_dt=start, n_minutes=30)
     second_block = (fl_df.index >= start + pd.Timedelta(minutes=10)) & (fl_df.index < start + pd.Timedelta(minutes=13))
     fl_df.loc[second_block, ("T07", POWER_COL)] = 100.0  # three minutes below the upstream power threshold
     gap = (fl_df.index >= start + pd.Timedelta(minutes=25)) & (fl_df.index < start + pd.Timedelta(minutes=26))
@@ -215,8 +220,8 @@ def test_training_truth_10min_joins_upstream_minutes_to_downstream_scada(
 
     truth = training_truth_10min(
         PAIRS_BY_NAME["T07->T08"],
-        start=start,
-        end_excl=start + pd.Timedelta(minutes=30),
+        start_dt=start,
+        end_dt_excl=start + pd.Timedelta(minutes=30),
         fastlog_dirs=[tmp_path],
         data_dir=tmp_path,
     )
@@ -240,15 +245,17 @@ def test_training_truth_10min_takes_a_minute_table_instead_of_loading_fastlog(
     pair = PAIRS_BY_NAME["T07->T08"]
     start = pd.Timestamp("2026-02-20 01:00", tz="UTC")
     end_excl = start + pd.Timedelta(minutes=30)
-    fl_df = _patch_ten_minute_loaders(monkeypatch, start=start, n_minutes=30)
+    fl_df = _patch_ten_minute_loaders(monkeypatch, start_dt=start, n_minutes=30)
     second_block = (fl_df.index >= start + pd.Timedelta(minutes=10)) & (fl_df.index < start + pd.Timedelta(minutes=13))
     fl_df.loc[second_block, ("T07", POWER_COL)] = 100.0
-    expected = training_truth_10min(pair, start=start, end_excl=end_excl, fastlog_dirs=[tmp_path], data_dir=tmp_path)
+    expected = training_truth_10min(
+        pair, start_dt=start, end_dt_excl=end_excl, fastlog_dirs=[tmp_path], data_dir=tmp_path
+    )
     if table == "upstream":
-        minutes = upstream_minute_df(pair, start=start, end_excl=end_excl, fastlog_dirs=[tmp_path])
+        minutes = upstream_minute_df(pair, start_dt=start, end_dt_excl=end_excl, fastlog_dirs=[tmp_path])
     else:
         minutes = minute_df_for_period(
-            ["T07"], free_stream_wtg="T07", start=start, end_excl=end_excl, fastlog_dirs=[tmp_path]
+            ["T07"], free_stream_wtg="T07", start_dt=start, end_dt_excl=end_excl, fastlog_dirs=[tmp_path]
         )
         if table == "period_renamed":
             minutes = pair_minute_df(minutes, pair=pair)
@@ -259,15 +266,17 @@ def test_training_truth_10min_takes_a_minute_table_instead_of_loading_fastlog(
 
     monkeypatch.setattr(minute_data, "load_period_fl_df", no_fastlog)
 
-    truth = training_truth_10min(pair, start=start, end_excl=end_excl, data_dir=tmp_path, minute_df=minutes)
-    short = training_truth_10min(pair, start=start, end_excl=end_excl, data_dir=tmp_path, minute_df=minutes.iloc[:25])
+    truth = training_truth_10min(pair, start_dt=start, end_dt_excl=end_excl, data_dir=tmp_path, minute_df=minutes)
+    short = training_truth_10min(
+        pair, start_dt=start, end_dt_excl=end_excl, data_dir=tmp_path, minute_df=minutes.iloc[:25]
+    )
 
     assert expected[UPSTREAM_SCORED_MINUTES_COL].tolist() == [10, 7, 10]
     pd.testing.assert_frame_equal(truth, expected)
     assert short[UPSTREAM_SCORED_MINUTES_COL].tolist() == [10, 7, 5]
     assert np.isnan(short[UPSTREAM_POWER_COL].iloc[2])
     with pytest.raises(ValueError, match="missing columns"):
-        training_truth_10min(pair, start=start, end_excl=end_excl, data_dir=tmp_path, minute_df=minutes[["wd"]])
+        training_truth_10min(pair, start_dt=start, end_dt_excl=end_excl, data_dir=tmp_path, minute_df=minutes[["wd"]])
 
 
 def test_training_truth_10min_refuses_a_period_after_the_public_datapack() -> None:
@@ -275,8 +284,8 @@ def test_training_truth_10min_refuses_a_period_after_the_public_datapack() -> No
     with pytest.raises(ValueError, match="only built for the public datapack"):
         training_truth_10min(
             PAIRS_BY_NAME["T07->T08"],
-            start=pd.Timestamp("2026-10-10 20:00", tz="UTC"),
-            end_excl=pd.Timestamp("2026-10-11 00:00", tz="UTC"),
+            start_dt=pd.Timestamp("2026-10-10 20:00", tz="UTC"),
+            end_dt_excl=pd.Timestamp("2026-10-11 00:00", tz="UTC"),
             fastlog_dirs=[],
         )
 
@@ -286,8 +295,8 @@ def test_training_truth_10min_needs_ten_minute_boundaries() -> None:
     with pytest.raises(ValueError, match="10-minute boundaries"):
         training_truth_10min(
             PAIRS_BY_NAME["T07->T08"],
-            start=pd.Timestamp("2026-02-20 01:05", tz="UTC"),
-            end_excl=pd.Timestamp("2026-02-20 02:00", tz="UTC"),
+            start_dt=pd.Timestamp("2026-02-20 01:05", tz="UTC"),
+            end_dt_excl=pd.Timestamp("2026-02-20 02:00", tz="UTC"),
             fastlog_dirs=[],
         )
 
@@ -304,7 +313,7 @@ def test_training_truth_does_not_hide_a_bad_zxtm_file(tmp_path: Path, monkeypatc
 
     with pytest.raises(ValueError, match="something is wrong"):
         training_truth(
-            PAIRS_BY_NAME["T03->T07"], start=START, end_excl=END_EXCL, fastlog_dirs=[tmp_path], lidar_dir=tmp_path
+            PAIRS_BY_NAME["T03->T07"], start_dt=START, end_dt_excl=END_EXCL, fastlog_dirs=[tmp_path], lidar_dir=tmp_path
         )
 
 
@@ -317,9 +326,9 @@ def test_training_truth_from_minutes_matches_training_truth_without_loading_fast
     fl_df = _patch_loaders(monkeypatch, wtgs=["T03", "T07"])
     fl_df[("T03", TOGGLE_COL)] = 1.0
     fl_df.loc[START + pd.Timedelta(minutes=2, seconds=30), ("T07", POWER_RED_COL)] = 1.0
-    expected = training_truth(pair, start=START, end_excl=END_EXCL, fastlog_dirs=[tmp_path], lidar_dir=tmp_path)
+    expected = training_truth(pair, start_dt=START, end_dt_excl=END_EXCL, fastlog_dirs=[tmp_path], lidar_dir=tmp_path)
     minutes = minute_df_for_period(
-        ["T03", "T07"], free_stream_wtg="T03", start=START, end_excl=END_EXCL, fastlog_dirs=[tmp_path]
+        ["T03", "T07"], free_stream_wtg="T03", start_dt=START, end_dt_excl=END_EXCL, fastlog_dirs=[tmp_path]
     )
     if rename:
         minutes = pair_minute_df(minutes, pair=pair)
@@ -343,9 +352,9 @@ def test_training_truth_from_minutes_takes_zxtm_minute_means_instead_of_loading_
     """ZXTM minute means already loaded must be used as they are, so the LiDAR is not read twice."""
     pair = PAIRS_BY_NAME["T03->T07"]
     _patch_loaders(monkeypatch, wtgs=["T03", "T07"])
-    expected = training_truth(pair, start=START, end_excl=END_EXCL, fastlog_dirs=[tmp_path], lidar_dir=tmp_path)
+    expected = training_truth(pair, start_dt=START, end_dt_excl=END_EXCL, fastlog_dirs=[tmp_path], lidar_dir=tmp_path)
     minutes = minute_df_for_period(
-        ["T03", "T07"], free_stream_wtg="T03", start=START, end_excl=END_EXCL, fastlog_dirs=[tmp_path]
+        ["T03", "T07"], free_stream_wtg="T03", start_dt=START, end_dt_excl=END_EXCL, fastlog_dirs=[tmp_path]
     )
     los = truth_module.load_zxtm_minute_df(start_dt=START, end_dt_excl=END_EXCL)
 

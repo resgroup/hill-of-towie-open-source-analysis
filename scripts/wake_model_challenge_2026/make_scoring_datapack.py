@@ -6,7 +6,9 @@ made on two machines can be compared:
 - ``participant/turbine_fastlog/Filestore/FL/HOT/...``: what participants are given. For each pair's UPSTREAM
   turbine, the ``PARTICIPANT_TAGS`` (the 15 turbine tags and two of the DY tags) on every day of its periods, the
   day before each period and the day after. The ``WITHHELD_TAGS`` (toggle state, wake steering offset, yaw target)
-  are never in it.
+  are never in it. With ``--lidar-source``, ``participant/lidar_data/timeseries/<unit>/`` holds the
+  ``PARTICIPANT_LIDARS``: the ZXTM on T07 for the periods where T07 is the upstream turbine, when it looks at T07's
+  inflow, and the 10-minute files of the ZX300 ground LiDAR, which stands near T11, for T11's periods.
 - ``organiser_only/``: what ``make_scoring_truth.py`` needs beyond the participant pack. Not for participants.
   ``turbine_fastlog/Filestore/FL/HOT/...`` holds each pair's DOWNSTREAM turbine on the same days, with the
   ``ORGANISER_TAGS``: the tags the truth builder reads (``minute_data.MINUTE_TAGS``). With ``--lidar-source``,
@@ -22,13 +24,16 @@ Everything is derived from ``hot_open.wake_model_challenge.scoring.PAIRS``:
 - The ZXTM days are the LiDAR pair's period days and the day before each. The truth builder reads the ZXTM from
   ``zxtm.LOAD_MARGIN`` (one minute) before a period to the same after it, so the day after is only included for a
   period that ends within that margin of midnight.
+- A participant LiDAR's days are every day from ``PARTICIPANT_LIDAR_MARGIN`` before a period of its upstream
+  turbine to the same after it, which covers the hour either side that ``scoring_minute_df`` can add. The tool
+  refuses to run if one of them is a day of ZXTM files the truth needs, since the ZXTM is then what is scored.
 - A turbine can be upstream in one pair and downstream in another. The tool refuses to run if a participant
   turbine-day falls on a day of that turbine's downstream role (its periods' days, the day before and the day
   after), since that would hand out a downstream turbine's data.
 
 Files are copied byte for byte from
 ``<source Filestore>/FL/HOT/<station>/<YYYY-MM-DD>/FL<station>_<tag>_<YYYY_MM_DD>.prq`` (station = turbine number +
-2304509) and ``<lidar source>/timeseries/5060/``. A missing source file stops the run with a list of what is
+2304509) and ``<lidar source>/timeseries/<unit>/``. A missing source file stops the run with a list of what is
 missing, before anything is copied; ``--allow-missing`` makes it a warning. The pack folders must not exist yet,
 or be empty, so that nothing stale gets into a pack.
 
@@ -58,7 +63,7 @@ from typing import Literal
 
 import pandas as pd
 
-from hot_open.wake_model_challenge.minute_data import MINUTE_TAGS, SERIAL_OFFSET
+from hot_open.wake_model_challenge.minute_data import MAX_LEAD, MINUTE_TAGS, SERIAL_OFFSET
 from hot_open.wake_model_challenge.scoring import PAIRS, TurbinePair
 from hot_open.wake_model_challenge.zxtm import LOAD_MARGIN, ZXTM_UNIT_ID
 
@@ -97,6 +102,10 @@ ORGANISER_DIR = "organiser_only"
 FILESTORE_SUBDIR = Path("turbine_fastlog") / "Filestore"
 LIDAR_SUBDIR = Path("lidar_data")
 ZXTM_FILE_PREFIXES = ("Wind_", "Wind10_")
+ZX300_UNIT_ID = "2428"
+# upstream turbine -> (LiDAR unit, file prefixes) given to participants for that turbine's periods
+PARTICIPANT_LIDARS = {"T07": (ZXTM_UNIT_ID, ZXTM_FILE_PREFIXES), "T11": (ZX300_UNIT_ID, ("Wind10_",))}
+PARTICIPANT_LIDAR_MARGIN = MAX_LEAD + LOAD_MARGIN
 MANIFEST_NAME = "manifest.csv"
 ONE_DAY = pd.Timedelta(days=1)
 
@@ -189,13 +198,50 @@ def zxtm_days(pairs: Sequence[TurbinePair] = PAIRS) -> list[pd.Timestamp]:
     return sorted(days)
 
 
+def lidar_file(*, unit_id: str, prefix: str, day: pd.Timestamp) -> Path:
+    """Return a LiDAR unit's file for ``day``, relative to a ``lidar_data`` folder, in the datapack layout."""
+    device = f"ZTM{unit_id}" if unit_id == ZXTM_UNIT_ID else unit_id
+    return Path("timeseries") / unit_id / f"{prefix}{device}@{day:Y%Y_M%m_D%d}.parquet"
+
+
 def organiser_lidar_files(pairs: Sequence[TurbinePair] = PAIRS) -> list[Path]:
     """Return the organiser-only ZXTM files, relative to a ``lidar_data`` folder, in the datapack layout."""
     return [
-        Path("timeseries") / ZXTM_UNIT_ID / f"{prefix}ZTM{ZXTM_UNIT_ID}@{day:Y%Y_M%m_D%d}.parquet"
+        lidar_file(unit_id=ZXTM_UNIT_ID, prefix=prefix, day=day)
         for day in zxtm_days(pairs)
         for prefix in ZXTM_FILE_PREFIXES
     ]
+
+
+def participant_lidar_days(pairs: Sequence[TurbinePair] = PAIRS, *, upstream: str) -> list[pd.Timestamp]:
+    """Return the days of LiDAR files given to participants for the periods where ``upstream`` is upstream.
+
+    Every day from ``PARTICIPANT_LIDAR_MARGIN`` before a period to the same after it.
+    """
+    days: set[pd.Timestamp] = set()
+    for pair in pairs:
+        if pair.upstream != upstream:
+            continue
+        for start, end_excl in pair.periods:
+            days.update(period_days(start - PARTICIPANT_LIDAR_MARGIN, end_excl + PARTICIPANT_LIDAR_MARGIN))
+    return sorted(days)
+
+
+def participant_lidar_files(pairs: Sequence[TurbinePair] = PAIRS) -> list[Path]:
+    """Return the participant pack's LiDAR files, relative to its ``lidar_data`` folder: the ``PARTICIPANT_LIDARS``.
+
+    ``ValueError`` is raised if any of them is a ZXTM file of a day the truth needs.
+    """
+    scored_zxtm_days = set(zxtm_days(pairs))
+    files = []
+    for upstream, (unit_id, prefixes) in PARTICIPANT_LIDARS.items():
+        days = participant_lidar_days(pairs, upstream=upstream)
+        leaks = [f"{day:%Y-%m-%d}" for day in days if unit_id == ZXTM_UNIT_ID and day in scored_zxtm_days]
+        if leaks:
+            msg = f"the participant pack would hold the ZXTM on days it is scored: {', '.join(leaks)}"
+            raise ValueError(msg)
+        files += [lidar_file(unit_id=unit_id, prefix=prefix, day=day) for day in days for prefix in prefixes]
+    return files
 
 
 def sha256_of(path: Path) -> str:
@@ -254,10 +300,11 @@ def make_scoring_datapack(
 ) -> dict[str, pd.DataFrame]:
     """Write the participant and organiser-only packs under ``out_dir`` and return each pack's manifest.
 
-    ``source_filestore`` holds ``FL/HOT/<station>/<date>/`` and ``lidar_source``, if given, ``timeseries/5060/``.
-    ``ValueError`` is raised if the participant pack would hold a downstream turbine's data, ``FileExistsError``
-    if a pack folder already has files, and ``FileNotFoundError``, listing them, if source files are missing,
-    unless ``allow_missing``, which leaves them out with a warning. Nothing is copied when it raises.
+    ``source_filestore`` holds ``FL/HOT/<station>/<date>/`` and ``lidar_source``, if given, ``timeseries/<unit>/``.
+    ``ValueError`` is raised if the participant pack would hold a downstream turbine's data or the ZXTM on a day
+    it is scored, ``FileExistsError`` if a pack folder already has files, and ``FileNotFoundError``, listing them,
+    if source files are missing, unless ``allow_missing``, which leaves them out with a warning. Nothing is copied
+    when it raises.
     """
     participant_root, organiser_root = out_dir / PARTICIPANT_DIR, out_dir / ORGANISER_DIR
     # (pack root, folder in the pack, source folder, files relative to both)
@@ -266,9 +313,10 @@ def make_scoring_datapack(
         (organiser_root, FILESTORE_SUBDIR, source_filestore, organiser_fastlog_files(pairs)),
     ]
     if lidar_source is not None:
+        jobs.append((participant_root, LIDAR_SUBDIR, lidar_source, participant_lidar_files(pairs)))
         jobs.append((organiser_root, LIDAR_SUBDIR, lidar_source, organiser_lidar_files(pairs)))
     else:
-        logger.warning("no --lidar-source: the organiser-only pack will have no ZXTM files")
+        logger.warning("no --lidar-source: the packs will have no LiDAR files")
     for root in (participant_root, organiser_root):
         if root.exists() and any(root.iterdir()):
             msg = f"{root} already has files; give an empty --out so nothing stale gets into a pack"
@@ -294,7 +342,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Assemble the wake steering challenge scoring-day data packs.")
     parser.add_argument("--source-filestore", type=Path, required=True, help="Filestore folder holding FL/HOT/...")
     parser.add_argument("--out", type=Path, required=True, help="folder to write the two packs under")
-    parser.add_argument("--lidar-source", type=Path, default=None, help="lidar_data folder holding timeseries/5060")
+    parser.add_argument("--lidar-source", type=Path, default=None, help="lidar_data folder holding timeseries/<unit>")
     parser.add_argument("--allow-missing", action="store_true", help="warn about missing source files and go on")
     args = parser.parse_args()
 

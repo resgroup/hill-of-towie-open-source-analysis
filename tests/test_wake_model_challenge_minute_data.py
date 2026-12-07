@@ -215,7 +215,7 @@ def test_load_period_fl_df_loads_from_midnight_and_forward_fills_status_and_powe
 
     monkeypatch.setattr(minute_data, "load_hot_fl_data", fake_load)
 
-    fl_df = load_period_fl_df(["T03"], start=start, end_excl=end_excl, fastlog_dirs=[tmp_path])
+    fl_df = load_period_fl_df(["T03"], start_dt=start, end_dt_excl=end_excl, fastlog_dirs=[tmp_path])
 
     assert calls == [(tmp_path, pd.Timestamp("2026-02-20 00:00", tz="UTC"), end_excl + TI_WINDOW)]
     assert fl_df[("T03", ACT_LIMIT_COL)].eq(2300.0).all()
@@ -242,7 +242,7 @@ def test_load_period_fl_df_reads_the_previous_day_only_if_it_exists(
 
     monkeypatch.setattr(minute_data, "load_hot_fl_data", fake_load)
 
-    load_period_fl_df(["T03"], start=start, end_excl=start + pd.Timedelta(minutes=5), fastlog_dirs=[tmp_path])
+    load_period_fl_df(["T03"], start_dt=start, end_dt_excl=start + pd.Timedelta(minutes=5), fastlog_dirs=[tmp_path])
 
     assert calls == [start - pd.Timedelta(days=1) if previous_day_exists else start]
 
@@ -266,7 +266,9 @@ def test_upstream_minute_df_flags_the_minutes_that_pass_the_upstream_filter(
     fl_df.loc[minute(4), ("T03", POWER_COL)] = 100.0
     monkeypatch.setattr(minute_data, "load_period_fl_df", lambda *_, **__: fl_df)
 
-    minute_df = upstream_minute_df(pair, start=start, end_excl=start + pd.Timedelta(minutes=6), fastlog_dirs=[tmp_path])
+    minute_df = upstream_minute_df(
+        pair, start_dt=start, end_dt_excl=start + pd.Timedelta(minutes=6), fastlog_dirs=[tmp_path]
+    )
 
     assert minute_df.index.name == TIMESTAMP_COL
     assert len(minute_df) == 6
@@ -282,8 +284,8 @@ def test_scoring_minute_df_has_one_row_per_submission_minute(tmp_path: Path, mon
     def fake_load(  # noqa: PLR0913
         wtgs: list[str],
         *,
-        start: pd.Timestamp,
-        end_excl: pd.Timestamp,
+        start_dt: pd.Timestamp,
+        end_dt_excl: pd.Timestamp,
         fastlog_dirs: list[Path],
         extra_tags: tuple[str, ...] = (),
         allow_missing_days: bool = False,
@@ -291,8 +293,8 @@ def test_scoring_minute_df_has_one_row_per_submission_minute(tmp_path: Path, mon
         assert fastlog_dirs == [tmp_path]
         assert not extra_tags
         assert not allow_missing_days
-        n_minutes = int((end_excl - start) / pd.Timedelta(minutes=1))
-        fl_df = one_hz_fl_df(wtgs=wtgs, start=start, n_minutes=n_minutes)
+        n_minutes = int((end_dt_excl - start_dt) / pd.Timedelta(minutes=1))
+        fl_df = one_hz_fl_df(wtgs=wtgs, start=start_dt, n_minutes=n_minutes)
         fl_df[(wtgs[0], POWER_RED_COL)] = 0.0
         return fl_df
 
@@ -349,11 +351,11 @@ def test_pair_minute_df_flags_training_minutes_as_the_scoring_day_table_does(
 
     training = pair_minute_df(
         minute_df_for_period(
-            ["T03", "T07"], free_stream_wtg="T03", start=start, end_excl=end_excl, fastlog_dirs=[tmp_path]
+            ["T03", "T07"], free_stream_wtg="T03", start_dt=start, end_dt_excl=end_excl, fastlog_dirs=[tmp_path]
         ),
         pair=pair,
     )
-    scoring_day = upstream_minute_df(pair, start=start, end_excl=end_excl, fastlog_dirs=[tmp_path])
+    scoring_day = upstream_minute_df(pair, start_dt=start, end_dt_excl=end_excl, fastlog_dirs=[tmp_path])
 
     assert training[UPSTREAM_SCORED_COL].tolist() == [True, False, False, False, False, True]
     pd.testing.assert_series_equal(training[UPSTREAM_SCORED_COL], scoring_day[UPSTREAM_SCORED_COL])
@@ -382,8 +384,10 @@ def test_pair_minute_df_leaves_out_the_upstream_flag_when_it_cannot_be_the_scori
 def test_scoring_minute_df_lead_adds_minutes_before_each_period(monkeypatch: pytest.MonkeyPatch) -> None:
     """Lagged inputs need minutes before each period; selecting IN_PERIOD_COL must give the template rows back."""
 
-    def fake_load(wtgs: list[str], *, start: pd.Timestamp, end_excl: pd.Timestamp, **_: object) -> pd.DataFrame:
-        fl_df = one_hz_fl_df(wtgs=wtgs, start=start, n_minutes=int((end_excl - start) / pd.Timedelta(minutes=1)))
+    def fake_load(wtgs: list[str], *, start_dt: pd.Timestamp, end_dt_excl: pd.Timestamp, **_: object) -> pd.DataFrame:
+        fl_df = one_hz_fl_df(
+            wtgs=wtgs, start=start_dt, n_minutes=int((end_dt_excl - start_dt) / pd.Timedelta(minutes=1))
+        )
         fl_df[(wtgs[0], POWER_RED_COL)] = 0.0
         return fl_df
 
@@ -408,8 +412,10 @@ def test_scoring_minute_df_lead_adds_minutes_before_each_period(monkeypatch: pyt
 def test_scoring_minute_df_trail_adds_minutes_after_each_period(monkeypatch: pytest.MonkeyPatch) -> None:
     """Inputs from after a minute need minutes after each period, with or without a lead."""
 
-    def fake_load(wtgs: list[str], *, start: pd.Timestamp, end_excl: pd.Timestamp, **_: object) -> pd.DataFrame:
-        fl_df = one_hz_fl_df(wtgs=wtgs, start=start, n_minutes=int((end_excl - start) / pd.Timedelta(minutes=1)))
+    def fake_load(wtgs: list[str], *, start_dt: pd.Timestamp, end_dt_excl: pd.Timestamp, **_: object) -> pd.DataFrame:
+        fl_df = one_hz_fl_df(
+            wtgs=wtgs, start=start_dt, n_minutes=int((end_dt_excl - start_dt) / pd.Timedelta(minutes=1))
+        )
         fl_df[(wtgs[0], POWER_RED_COL)] = 0.0
         return fl_df
 
@@ -485,8 +491,8 @@ def test_minute_df_for_period_gives_the_same_rows_whatever_the_block_size(
     def fake_load(  # noqa: PLR0913
         wtgs: list[str],
         *,
-        start: pd.Timestamp,
-        end_excl: pd.Timestamp,
+        start_dt: pd.Timestamp,
+        end_dt_excl: pd.Timestamp,
         fastlog_dirs: list[Path],
         extra_tags: tuple[str, ...] = (),
         allow_missing_days: bool = False,
@@ -494,15 +500,15 @@ def test_minute_df_for_period_gives_the_same_rows_whatever_the_block_size(
         assert fastlog_dirs == [tmp_path]
         assert not extra_tags
         assert not allow_missing_days
-        calls.append((start, end_excl))
-        keep = (whole.index >= start - PAD) & (whole.index < end_excl + PAD)
+        calls.append((start_dt, end_dt_excl))
+        keep = (whole.index >= start_dt - PAD) & (whole.index < end_dt_excl + PAD)
         return whole.loc[keep, wtgs]
 
     monkeypatch.setattr(minute_data, "load_period_fl_df", fake_load)
 
     def build() -> pd.DataFrame:
         return minute_df_for_period(
-            ["T03", "T07"], free_stream_wtg="T03", start=start, end_excl=end_excl, fastlog_dirs=[tmp_path]
+            ["T03", "T07"], free_stream_wtg="T03", start_dt=start, end_dt_excl=end_excl, fastlog_dirs=[tmp_path]
         )
 
     one_block = build()
@@ -524,16 +530,20 @@ def test_toggle_flags_stay_boolean_when_a_block_has_no_toggle_data(monkeypatch: 
     end_excl = pd.Timestamp("2026-02-20 00:02", tz="UTC")
     midnight = pd.Timestamp("2026-02-20", tz="UTC")
 
-    def fake_load(wtgs: list[str], *, start: pd.Timestamp, end_excl: pd.Timestamp, **_: object) -> pd.DataFrame:
-        fl_df = one_hz_fl_df(wtgs=wtgs, start=start, n_minutes=int((end_excl - start) / pd.Timedelta(minutes=1)))
+    def fake_load(wtgs: list[str], *, start_dt: pd.Timestamp, end_dt_excl: pd.Timestamp, **_: object) -> pd.DataFrame:
+        fl_df = one_hz_fl_df(
+            wtgs=wtgs, start=start_dt, n_minutes=int((end_dt_excl - start_dt) / pd.Timedelta(minutes=1))
+        )
         fl_df[("T03", TOGGLE_COL)] = 1.0
-        return fl_df.drop(columns=[("T03", TOGGLE_COL)]) if start >= midnight else fl_df
+        return fl_df.drop(columns=[("T03", TOGGLE_COL)]) if start_dt >= midnight else fl_df
 
     monkeypatch.setattr(minute_data, "load_period_fl_df", fake_load)
     monkeypatch.setattr(minute_data, "day_blocks", lambda s, e: day_blocks(s, e, max_days=1))
 
     minutes = pair_minute_df(
-        minute_df_for_period(["T03"], free_stream_wtg="T03", start=start, end_excl=end_excl, extra_tags=[TOGGLE_COL]),
+        minute_df_for_period(
+            ["T03"], free_stream_wtg="T03", start_dt=start, end_dt_excl=end_excl, extra_tags=[TOGGLE_COL]
+        ),
         pair=PAIRS_BY_NAME["T03->T07"],
     )
 
@@ -561,15 +571,19 @@ def test_load_period_fl_df_loads_only_the_minute_tags_and_any_extra(
     monkeypatch.setattr(minute_data, "load_hot_fl_data", fake_load)
 
     load_period_fl_df(
-        ["T03"], start=start, end_excl=start + pd.Timedelta(minutes=5), fastlog_dirs=[tmp_path], extra_tags=[TOGGLE_COL]
+        ["T03"],
+        start_dt=start,
+        end_dt_excl=start + pd.Timedelta(minutes=5),
+        fastlog_dirs=[tmp_path],
+        extra_tags=[TOGGLE_COL],
     )
 
     assert asked == [[*MINUTE_TAGS, TOGGLE_COL]]
 
 
-def _two_day_loader(monkeypatch: pytest.MonkeyPatch, *, start: pd.Timestamp, gap_wtg: str | None) -> None:
+def _two_day_loader(monkeypatch: pytest.MonkeyPatch, *, start_dt: pd.Timestamp, gap_wtg: str | None) -> None:
     """Replace the fastlog loader with steady data in which ``gap_wtg`` has nothing on the second day."""
-    second_day = start.floor("D") + pd.Timedelta(days=1)
+    second_day = start_dt.floor("D") + pd.Timedelta(days=1)
 
     def fake_load(
         *, wtg_numbers: list[int], start_dt: pd.Timestamp, end_dt_excl: pd.Timestamp, **_: object
@@ -594,14 +608,14 @@ def test_a_day_without_power_stops_the_load_unless_missing_days_are_allowed(
     second_day = pd.Timestamp("2026-03-01", tz="UTC")
     for serial in ("2304512", "2304516"):
         (tmp_path / "FL" / "HOT" / serial / "2026-02-28").mkdir(parents=True)
-    _two_day_loader(monkeypatch, start=start, gap_wtg="T07")
+    _two_day_loader(monkeypatch, start_dt=start, gap_wtg="T07")
 
     def build(*, allow_missing_days: bool) -> pd.DataFrame:
         return minute_df_for_period(
             ["T03", "T07"],
             free_stream_wtg="T03",
-            start=start,
-            end_excl=end_excl,
+            start_dt=start,
+            end_dt_excl=end_excl,
             fastlog_dirs=[tmp_path],
             allow_missing_days=allow_missing_days,
         )
@@ -627,14 +641,14 @@ def test_allowing_missing_days_changes_nothing_when_no_day_is_missing(
     start = pd.Timestamp("2026-02-28 22:00", tz="UTC")
     end_excl = pd.Timestamp("2026-03-01 02:00", tz="UTC")
     (tmp_path / "FL" / "HOT" / "2304512" / "2026-02-28").mkdir(parents=True)
-    _two_day_loader(monkeypatch, start=start, gap_wtg=None)
+    _two_day_loader(monkeypatch, start_dt=start, gap_wtg=None)
 
     strict, lenient = (
         minute_df_for_period(
             ["T03"],
             free_stream_wtg="T03",
-            start=start,
-            end_excl=end_excl,
+            start_dt=start,
+            end_dt_excl=end_excl,
             fastlog_dirs=[tmp_path],
             allow_missing_days=allow_missing_days,
         )
@@ -665,14 +679,14 @@ def test_a_turbine_with_no_folder_and_no_data_is_left_empty_when_missing_days_ar
 
     with pytest.raises(FileNotFoundError, match="no fastlog for T07"):
         minute_df_for_period(
-            ["T03", "T07"], free_stream_wtg="T03", start=start, end_excl=end_excl, fastlog_dirs=[tmp_path]
+            ["T03", "T07"], free_stream_wtg="T03", start_dt=start, end_dt_excl=end_excl, fastlog_dirs=[tmp_path]
         )
 
     minute_df = minute_df_for_period(
         ["T03", "T07"],
         free_stream_wtg="T03",
-        start=start,
-        end_excl=end_excl,
+        start_dt=start,
+        end_dt_excl=end_excl,
         fastlog_dirs=[tmp_path],
         allow_missing_days=True,
     )
@@ -710,7 +724,7 @@ def test_minute_df_for_period_reads_the_configured_filestore_by_default(
     monkeypatch.setattr(minute_data, "load_hot_fl_data", fake_load)
 
     minute_df = minute_df_for_period(
-        ["T03"], free_stream_wtg="T03", start=start, end_excl=start + pd.Timedelta(minutes=5)
+        ["T03"], free_stream_wtg="T03", start_dt=start, end_dt_excl=start + pd.Timedelta(minutes=5)
     )
 
     assert seen == [tmp_path]
@@ -746,8 +760,8 @@ def test_lenient_load_through_the_real_loader_with_an_empty_turbine_and_a_later_
     minute_df = minute_df_for_period(
         ["T03", "T07"],
         free_stream_wtg="T03",
-        start=start,
-        end_excl=start + pd.Timedelta(days=2),
+        start_dt=start,
+        end_dt_excl=start + pd.Timedelta(days=2),
         fastlog_dirs=[first, second],
         allow_missing_days=True,
     )
@@ -799,8 +813,8 @@ def test_minute_df_for_period_is_the_same_whatever_extra_tags_are_loaded(
         return minute_df_for_period(
             ["T03"],
             free_stream_wtg="T03",
-            start=pd.Timestamp("2026-01-05 00:00", tz="UTC"),
-            end_excl=pd.Timestamp("2026-01-05 02:00", tz="UTC"),
+            start_dt=pd.Timestamp("2026-01-05 00:00", tz="UTC"),
+            end_dt_excl=pd.Timestamp("2026-01-05 02:00", tz="UTC"),
             fastlog_dirs=[tmp_path / "Filestore"],
             extra_tags=tags,
         )

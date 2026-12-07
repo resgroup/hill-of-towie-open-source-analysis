@@ -697,7 +697,9 @@ upstream turbine with `score_training` on the datapack, January to April 2026, f
 downstream turbine has 1 Hz power. Both are scored on the same minutes, with `k` fitted per upstream turbine as in
 the example. Like the example it needs the clone and `uv sync --group wake-model-challenge`. With
 `--kaggle-dir <folder>` it reads the [pre-built minute tables](#pre-built-minute-tables) and takes 3 to 15
-minutes, depending on the machine; without it, it loads the 1 Hz data first:
+minutes, depending on the machine; without it, it loads the 1 Hz data first. Either way it needs the turbine
+positions: if the datapack is not there it downloads the turbine metadata and the datapack's other small files
+(11 files, 3 MB) from Zenodo into the data directory.
 
 | Pair | Baseline | Power RMSE | Scored minutes | L−R RMSE | Scored blocks |
 |---|---|---|---|---|---|
@@ -711,6 +713,16 @@ minutes, depending on the machine; without it, it loads the 1 Hz data first:
 These are the RMSE terms before they are divided by 0.4 and 20 (pp is percentage points). On T03 → T07 power the
 FLORIS example scores slightly worse than copying the upstream turbine. It is better on the other two pairs and
 on L−R, where the copy has no left-right difference at all.
+
+For T07 → T08 the script prints a second table from `score_training_10min`, the approximate 10-minute check. The
+FLORIS example is run on every minute of a block and averaged to 10 minutes:
+
+| Pair | Baseline | 10-minute power RMSE | Scored blocks |
+|---|---|---|---|
+| T07 → T08 | copy upstream | 0.409 | 545 |
+| T07 → T08 | FLORIS example | 0.215 | 545 |
+
+This is not comparable with the per-minute RMSE of the other pairs: 10-minute means are smoother than minutes.
 
 The other scripts show the model against measurements in the datapack period, on the night of 2026-02-20:
 

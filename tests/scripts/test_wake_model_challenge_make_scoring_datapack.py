@@ -338,15 +338,29 @@ def test_refuses_a_participant_pack_holding_the_zxtm_on_a_day_it_is_scored() -> 
 
 def test_participant_readme_says_which_pairs_get_lidar_inputs(tmp_path: Path) -> None:
     """A participant opening the pack must see that the T07 and T11 pairs come with LiDAR inputs, and which."""
-    readme = participant_readme(with_lidar=True)
+    readme = participant_readme(lidar_units={"5060", "2428"})
 
     assert "- `5060`, for T07 -> T08, T07 -> T04: the ZXTM nacelle LiDAR on T07" in readme
     assert "- `2428`, for T11 -> T14: the ZX300 ground LiDAR" in readme
     assert "- T03 (station 2304512): T03 -> T07" in readme
-    assert "lidar_data" not in participant_readme(with_lidar=False)
+    assert "lidar_data" not in participant_readme(lidar_units=set())
+    assert "`2428`" not in participant_readme(lidar_units={"5060"})
     filestore, lidar = _source(tmp_path)
     make_scoring_datapack(source_filestore=filestore, out_dir=tmp_path / "out", lidar_source=lidar, pairs=SMALL_PAIRS)
     written = (tmp_path / "out" / "participant" / README_NAME).read_text(encoding="utf-8")
-    assert written == participant_readme(SMALL_PAIRS, with_lidar=True)
+    assert written == participant_readme(SMALL_PAIRS, lidar_units={"5060"})
     assert "- `5060`, for T07 -> T08:" in written
     assert "`2428`" not in written
+
+
+def test_participant_readme_leaves_out_lidar_that_was_not_copied(tmp_path: Path) -> None:
+    """With ``allow_missing`` and no LiDAR files at the source, the README must not promise a ``lidar_data`` folder."""
+    filestore, lidar = _source(tmp_path)
+    for file in participant_lidar_files(SMALL_PAIRS):
+        (lidar / file).unlink()
+
+    make_scoring_datapack(
+        source_filestore=filestore, out_dir=tmp_path / "out", lidar_source=lidar, pairs=SMALL_PAIRS, allow_missing=True
+    )
+
+    assert "lidar_data" not in (tmp_path / "out" / "participant" / README_NAME).read_text(encoding="utf-8")

@@ -58,7 +58,7 @@ import argparse
 import hashlib
 import logging
 import shutil
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from pathlib import Path
 from typing import Literal
 
@@ -287,8 +287,16 @@ def _pair_names(pairs: Sequence[TurbinePair], *, upstream: str) -> str:
     return ", ".join(pair.name.replace("->", " -> ") for pair in pairs if pair.upstream == upstream)
 
 
-def participant_readme(pairs: Sequence[TurbinePair] = PAIRS, *, with_lidar: bool) -> str:
-    """Return the text of the participant pack's ``README_NAME``: what each folder holds and for which pairs."""
+def participant_readme(pairs: Sequence[TurbinePair] = PAIRS, *, lidar_units: Collection[str]) -> str:
+    """Return the text of the participant pack's ``README_NAME``: what each folder holds and for which pairs.
+
+    ``lidar_units`` are the LiDAR units the pack has files of; the others are not mentioned.
+    """
+    lidars = [
+        (unit_id, _pair_names(pairs, upstream=wtg))
+        for wtg, (unit_id, _) in PARTICIPANT_LIDARS.items()
+        if unit_id in lidar_units
+    ]
     upstream_wtgs = list(dict.fromkeys(pair.upstream for pair in pairs))
     lines = [
         "# Hill of Towie wake steering challenge: scoring-day inputs",
@@ -306,19 +314,15 @@ def participant_readme(pairs: Sequence[TurbinePair] = PAIRS, *, with_lidar: bool
         ),
         "",
     ]
-    if with_lidar:
+    if lidars:
         lines += [
             "## `lidar_data/timeseries/<unit>/`",
             "",
-            "LiDAR data on the wind arriving at two of the upstream turbines, in the layout of the public "
-            "datapack's `lidar_data`, for each of their periods and the hour either side. It is an input: use it "
-            "or not.",
+            "LiDAR data on the wind arriving at the upstream turbine of the pairs listed below, in the layout of "
+            "the public datapack's `lidar_data`, for each of their periods and the hour either side. It is an "
+            "input: use it or not.",
             "",
-            *(
-                f"- `{unit_id}`, for {_pair_names(pairs, upstream=wtg)}: {LIDAR_DESCRIPTIONS[unit_id]}."
-                for wtg, (unit_id, _) in PARTICIPANT_LIDARS.items()
-                if _pair_names(pairs, upstream=wtg)
-            ),
+            *(f"- `{unit_id}`, for {names}: {LIDAR_DESCRIPTIONS[unit_id]}." for unit_id, names in lidars),
             "",
         ]
     lines += [
@@ -388,10 +392,14 @@ def make_scoring_datapack(
             msg = f"{len(missing)} source files are missing:\n{listing}"
             raise FileNotFoundError(msg)
         logger.warning("%d source files are missing and are left out:\n%s", len(missing), listing)
+    lidar_units = set()
     for root, subdir, source, files in jobs:
-        _copy([file for file in files if (source / file).is_file()], source_root=source, dest_root=root / subdir)
+        present = [file for file in files if (source / file).is_file()]
+        _copy(present, source_root=source, dest_root=root / subdir)
+        if root == participant_root and subdir == LIDAR_SUBDIR:
+            lidar_units = {file.parts[1] for file in present}
     participant_root.mkdir(parents=True, exist_ok=True)
-    readme = participant_readme(pairs, with_lidar=lidar_source is not None)
+    readme = participant_readme(pairs, lidar_units=lidar_units)
     (participant_root / README_NAME).write_text(readme, encoding="utf-8", newline="\n")
     manifests = {}
     for name, root in ((PARTICIPANT_DIR, participant_root), (ORGANISER_DIR, organiser_root)):

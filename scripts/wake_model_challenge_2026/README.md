@@ -211,6 +211,59 @@ changes, so power has several samples a second and a status tag may have one a d
 this way, check them against `make_minute_df` on a day or two, so that your training features match the ones
 you will compute for the scoring days.
 
+### Pre-built minute tables
+
+The challenge's Kaggle page has the minute tables already built, so you can start modelling without loading any
+1 Hz data. They are exactly what the functions above return, written by
+[`make_kaggle_data.py`](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/scripts/wake_model_challenge_2026/make_kaggle_data.py).
+Every table is a parquet file indexed by `timestamp_utc`, the start of the minute in UTC.
+
+| File | Content |
+|---|---|
+| `train_T03_T07.parquet`, `train_T11_T14.parquet`, `train_T07_T04.parquet` | One row per minute of 2026-01-01 to 2026-04-30 for the pair: `minute_df_for_period` for both turbines with the toggle tag, renamed by `pair_minute_df`. The T03 → T07 table also has the two measured LOS columns to predict, `zxtm_126m_left_los_ms` and `zxtm_126m_right_los_ms`. |
+| `train_T07_T08.parquet` | The same with T07's columns only, because T08 has no 1 Hz data in the datapack. |
+| `train_T07_T08_10min.parquet` | `training_truth_10min` for T07 → T08: T08's 10-minute SCADA power beside 10-minute means of T07's values. |
+| `train_zxtm_minute_means.parquet` | The ZXTM minute means at every range, height and side. Read it with `zxtm.read_zxtm_minute_means`. |
+| `test.parquet` | `scoring_minute_df` with `lead` and `trail` of an hour: the upstream turbine's minute values for every scoring period and the hour either side. The rows with `in_period` are the submission's rows, in the template's order. |
+| `sample_submission.csv` | A valid submission: [the copy of the upstream turbine](#the-simplest-submission-copy-the-upstream-turbine). |
+
+The training tables have the downstream turbine's columns (`downstream_power_kW` is the value to predict) and the
+toggle columns; `test.parquet` has neither. To score a model on a training table as the challenge is scored, build
+the truth from the table, which reads no other data:
+
+```python
+import pandas as pd
+from hot_open.wake_model_challenge.scoring import PAIRS_BY_NAME, VALUE_COLS, score_training
+from hot_open.wake_model_challenge.truth import training_truth_from_minutes
+from hot_open.wake_model_challenge.zxtm import read_zxtm_minute_means
+
+train = pd.read_parquet("train_T03_T07.parquet")
+truth = training_truth_from_minutes(
+    PAIRS_BY_NAME["T03->T07"],
+    minute_df=train,
+    los_minutes=read_zxtm_minute_means("train_zxtm_minute_means.parquet"),  # only needed for T03 -> T07
+)
+predictions = pd.DataFrame(index=truth.index, columns=list(VALUE_COLS), dtype=float)
+# fill predictions["downstream_power_kW"] and, for T03 -> T07, the two LOS columns from your model
+score_training(predictions, truth=truth)
+```
+
+And to write a submission from `test.parquet`:
+
+```python
+from pathlib import Path
+from hot_open.wake_model_challenge.scoring import submission_template, write_submission
+
+test = pd.read_parquet("test.parquet")
+minutes = test[test["in_period"]]  # same rows, in the same order, as the template
+submission = submission_template()
+submission["downstream_power_kW"] = ...  # your model, from minutes (and test, for lagged inputs)
+write_submission(submission, Path("submission.csv"))
+```
+
+The 1 Hz data is still there for anything the minute tables do not hold: other tags, other turbines, other
+averaging.
+
 ### Tags that matter
 
 | Tag | Meaning | In scoring inputs |

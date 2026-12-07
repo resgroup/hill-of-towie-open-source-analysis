@@ -342,10 +342,11 @@ def _copy(files: Iterable[Path], *, source_root: Path, dest_root: Path) -> None:
 
 def _summary(name: str, manifest: pd.DataFrame) -> str:
     in_filestore = manifest["path"].str.startswith(FILESTORE_SUBDIR.as_posix())
+    in_lidar = manifest["path"].str.startswith(LIDAR_SUBDIR.as_posix())
     n_turbine_days = manifest.loc[in_filestore, "path"].str.rsplit("/", n=1).str[0].nunique()
     return (
         f"{name}: {n_turbine_days} turbine-days, {len(manifest)} files "
-        f"({int((~in_filestore).sum())} of them LiDAR), {int(manifest['size_bytes'].sum()):,} bytes"
+        f"({int(in_lidar.sum())} of them LiDAR), {int(manifest['size_bytes'].sum()):,} bytes"
     )
 
 

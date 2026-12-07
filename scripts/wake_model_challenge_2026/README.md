@@ -522,9 +522,10 @@ score_training(predictions, truth=truth)
   T07 does not steer in the datapack period.
 
   ```python
+  from hot_open.parquet_io import read_parquet
   from hot_open.wake_model_challenge.scoring import score_training_10min
 
-  truth_10min = pd.read_parquet("train_T07_T08_10min.parquet")  # or training_truth_10min(...)
+  truth_10min = read_parquet("train_T07_T08_10min.parquet")  # or training_truth_10min(...)
   predictions_10min = minute_predictions[["downstream_power_kW"]].resample("10min").mean()
   score_training_10min(predictions_10min, truth_10min=truth_10min)
   ```

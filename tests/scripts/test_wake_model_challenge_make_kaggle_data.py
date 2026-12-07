@@ -159,9 +159,9 @@ def test_a_period_without_zxtm_data_gives_empty_minute_means_and_empty_los_colum
     monkeypatch.setattr(make_kaggle_data, "load_zxtm_minute_df", no_data)
     monkeypatch.setattr(minute_data, "load_period_fl_df", _fake_load)
 
-    los = zxtm_minute_means_for_period(start=START, end_excl=END_EXCL)
+    los = zxtm_minute_means_for_period(start_dt=START, end_dt_excl=END_EXCL)
     train = train_minute_df(
-        PAIRS_BY_NAME["T03->T07"], start=START, end_excl=END_EXCL, fastlog_dirs=[tmp_path], los_minutes=los
+        PAIRS_BY_NAME["T03->T07"], start_dt=START, end_dt_excl=END_EXCL, fastlog_dirs=[tmp_path], los_minutes=los
     )
 
     assert los.empty

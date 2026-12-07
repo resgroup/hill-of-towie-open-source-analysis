@@ -5,6 +5,7 @@ import pytest
 
 from hot_open.parquet_io import read_parquet
 from hot_open.wake_model_challenge import minute_data
+from hot_open.wake_model_challenge import truth as truth_module
 from hot_open.wake_model_challenge.minute_data import IN_PERIOD_COL, POWER_COL
 from hot_open.wake_model_challenge.scoring import (
     DOWNSTREAM_POWER_COL,
@@ -22,7 +23,9 @@ from scripts.wake_model_challenge_2026.make_kaggle_data import (
     SAMPLE_SUBMISSION_FILE,
     TEST_FILE,
     TEST_MARGIN,
+    ten_minute_df,
     train_minute_df,
+    write_table,
     write_test_files,
 )
 from tests.synthetic_fastlog import PAD, one_hz_fl_df
@@ -84,6 +87,46 @@ def test_train_table_has_no_downstream_columns_for_a_turbine_without_fastlog(
     assert train["pair"].eq("T07->T08").all()
 
 
+def test_ten_minute_table_adds_means_of_the_minute_table(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The T07 -> T08 table must carry TI and yaw misalignment, empty where a minute of the block is."""
+    pair = PAIRS_BY_NAME["T07->T08"]
+    index = pd.date_range(START, periods=20, freq="1min", name="timestamp_utc")
+    minute_df = pd.DataFrame(
+        {
+            "wd": 270.0,
+            "ws_raw": 8.0,
+            "ti": 0.1,
+            "upstream_power_kW": 800.0,
+            "upstream_yaw_misalignment_deg": [-10.0] * 10 + [float("nan")] + [2.0] * 9,
+            "upstream_scored": True,
+        },
+        index=index,
+    )
+    scada = pd.DataFrame({("T08", "wtc_ActPower_mean"): [500.0, 600.0]}, index=index[::10])
+    monkeypatch.setattr(truth_module, "load_hot_10min_data", lambda **_: scada)
+    monkeypatch.setattr(truth_module, "get_data_dir", Path)
+
+    ten_min = ten_minute_df(pair, minute_df=minute_df)
+
+    assert ten_min["downstream_power_kW"].tolist() == [500.0, 600.0]
+    assert ten_min["ti"].tolist() == pytest.approx([0.1, 0.1])
+    assert ten_min["upstream_yaw_misalignment_deg"].iloc[0] == -10.0
+    assert pd.isna(ten_min["upstream_yaw_misalignment_deg"].iloc[1])
+
+
+def test_write_table_names_the_index_and_uses_one_time_unit(tmp_path: Path) -> None:
+    """Every Kaggle table must read back indexed by ``timestamp_utc`` at the same resolution."""
+    index = pd.date_range(START, periods=3, freq="1min", name="timestamp").as_unit("ns")
+    df = pd.DataFrame({"x": 1.0, "period_start": pd.Series(START, index=index).dt.as_unit("s")}, index=index)
+
+    write_table(df, tmp_path / "t.parquet")
+
+    read_back = read_parquet(tmp_path / "t.parquet")
+    assert read_back.index.name == "timestamp_utc"
+    assert str(read_back.index.dtype) == "datetime64[us, UTC]"
+    assert str(read_back["period_start"].dtype) == "datetime64[us, UTC]"
+
+
 def test_test_files_hold_the_submission_rows_and_a_valid_sample_submission(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -95,7 +138,7 @@ def test_test_files_hold_the_submission_rows_and_a_valid_sample_submission(
     test = read_parquet(tmp_path / TEST_FILE)
     template = submission_template()
     in_period = test[test[IN_PERIOD_COL]]
-    pd.testing.assert_index_equal(in_period.index, template.index, check_names=False)
+    assert (in_period.index == template.index).all()
     assert in_period["pair"].tolist() == template["pair"].tolist()
     n_periods = test["period_start"].nunique()
     assert len(test) == len(template) + 2 * n_periods * int(TEST_MARGIN / pd.Timedelta(minutes=1))

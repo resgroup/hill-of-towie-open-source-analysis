@@ -9,15 +9,16 @@ scoring-day inputs. Written under ``--out``:
   The free stream is the upstream turbine. For T03 -> T07 the ZXTM Left and Right LOS minute means to predict are
   added as ``scoring.LOS_COLS``. T08 has no 1 Hz data in the datapack, so the T07 -> T08 table has the upstream
   turbine's columns only.
-- ``train_T07_T08_10min.parquet``: ``training_truth_10min`` for T07 -> T08, with T08's 10-minute SCADA power.
+- ``train_T07_T08_10min.parquet``: ``training_truth_10min`` for T07 -> T08, with T08's 10-minute SCADA power, and
+  10-minute means of the ``TEN_MINUTE_EXTRA_COLS`` of the minute table.
 - ``train_zxtm_minute_means.parquet``: the ZXTM minute means at every range, height and side, as written by
-  ``zxtm.write_zxtm_minute_means``; read it with ``zxtm.read_zxtm_minute_means``.
+  ``zxtm.write_zxtm_minute_means`` (columns ``<range>|<height>|<side>``); read it with ``zxtm.read_zxtm_minute_means``.
 - ``test.parquet``: ``scoring_minute_df`` with ``TEST_MARGIN`` of minutes before and after each period. The rows
   with ``in_period`` are the submission's rows, in its order.
 - ``sample_submission.csv``: a valid submission that copies the upstream turbine (``copy_upstream_submission.py``).
 - ``manifest.csv``: every file's path, size and sha256.
 
-Every table is indexed by ``timestamp_utc``, the start of the minute in UTC.
+Every table is indexed by ``timestamp_utc``, the start of the minute in UTC, at ``TIME_UNIT`` resolution.
 
 Usage::
 
@@ -39,22 +40,28 @@ from pathlib import Path
 import pandas as pd
 
 from hot_open.parquet_io import write_parquet_atomic
-from hot_open.settings import get_filestore_dir
 from hot_open.wake_model_challenge.minute_data import (
     MAX_LEAD,
     TOGGLE_COL,
+    UPSTREAM_YAW_MISALIGNMENT_COL,
     minute_df_for_period,
     pair_minute_df,
     scoring_minute_df,
 )
-from hot_open.wake_model_challenge.scoring import LEFT_LOS_COL, PAIRS, RIGHT_LOS_COL, TurbinePair, write_submission
-from hot_open.wake_model_challenge.truth import training_truth_10min
+from hot_open.wake_model_challenge.scoring import (
+    LEFT_LOS_COL,
+    PAIRS,
+    RIGHT_LOS_COL,
+    TIMESTAMP_COL,
+    TurbinePair,
+    write_submission,
+)
+from hot_open.wake_model_challenge.truth import MINUTES_PER_TEN_MINUTES, training_truth_10min
 from hot_open.wake_model_challenge.zxtm import (
     HUB_HEIGHT_M,
     LOS_RANGE_M,
     NoZxtmDataError,
     load_zxtm_minute_df,
-    write_zxtm_minute_means,
 )
 from scripts.wake_model_challenge_2026.copy_upstream_submission import copy_upstream_submission
 from scripts.wake_model_challenge_2026.make_scoring_datapack import write_manifest
@@ -69,6 +76,9 @@ FASTLOG_WTGS = frozenset({"T01", "T02", "T03", "T04", "T05", "T07", "T11", "T13"
 ZXTM_FILE = "train_zxtm_minute_means.parquet"
 TEST_FILE = "test.parquet"
 SAMPLE_SUBMISSION_FILE = "sample_submission.csv"
+# the timestamp resolution pandas 3 uses, so a table compares equal to what the package builds
+TIME_UNIT = "us"
+TEN_MINUTE_EXTRA_COLS = ("ti", UPSTREAM_YAW_MISALIGNMENT_COL)
 
 
 def train_file(pair: TurbinePair) -> str:
@@ -79,6 +89,30 @@ def train_file(pair: TurbinePair) -> str:
 def train_10min_file(pair: TurbinePair) -> str:
     """Return the file name of ``pair``'s 10-minute training table."""
     return f"train_{pair.upstream}_{pair.downstream}_10min.parquet"
+
+
+def write_table(df: pd.DataFrame, path: Path) -> None:
+    """Write ``df`` to parquet at ``path`` with its index named ``timestamp_utc`` and its times at ``TIME_UNIT``."""
+    out = df.copy()
+    out.index = pd.DatetimeIndex(out.index).as_unit(TIME_UNIT).rename(TIMESTAMP_COL)
+    for col in out.columns:
+        if isinstance(out[col].dtype, pd.DatetimeTZDtype):
+            out[col] = out[col].dt.as_unit(TIME_UNIT)
+    write_parquet_atomic(out, path)
+
+
+def ten_minute_df(pair: TurbinePair, *, minute_df: pd.DataFrame) -> pd.DataFrame:
+    """Return ``training_truth_10min`` for ``minute_df``'s period with means of the ``TEN_MINUTE_EXTRA_COLS``.
+
+    ``minute_df`` is ``pair``'s training minute table, starting and ending on 10-minute boundaries. An extra
+    column is NaN in a block where any of its ten minutes is.
+    """
+    start, end_excl = minute_df.index.min(), minute_df.index.max() + pd.Timedelta(minutes=1)
+    ten_min_df = training_truth_10min(pair, start=start, end_excl=end_excl, minute_df=minute_df)
+    for col in TEN_MINUTE_EXTRA_COLS:
+        blocks = minute_df[col].resample("10min")
+        ten_min_df[col] = blocks.mean().where(blocks.count() == MINUTES_PER_TEN_MINUTES).reindex(ten_min_df.index)
+    return ten_min_df
 
 
 def zxtm_minute_means_for_period(
@@ -140,22 +174,21 @@ def write_train_files(
 ) -> None:
     """Write every pair's training table, the 10-minute tables and the ZXTM minute means under ``out_dir``."""
     los_minutes = zxtm_minute_means_for_period(start=start, end_excl=end_excl)
-    write_zxtm_minute_means(los_minutes, out_dir / ZXTM_FILE)
+    flat = los_minutes.copy()
+    flat.columns = ["|".join(str(level) for level in col) for col in los_minutes.columns]
+    write_table(flat, out_dir / ZXTM_FILE)
     for pair in PAIRS:
         logger.info("training minutes for %s", pair.name)
         minute_df = train_minute_df(pair, start=start, end_excl=end_excl, los_minutes=los_minutes)
-        write_parquet_atomic(minute_df, out_dir / train_file(pair))
+        write_table(minute_df, out_dir / train_file(pair))
         if pair.downstream not in FASTLOG_WTGS:
-            ten_min_df = training_truth_10min(
-                pair, start=start, end_excl=end_excl, fastlog_dirs=[get_filestore_dir()], minute_df=minute_df
-            )
-            write_parquet_atomic(ten_min_df, out_dir / train_10min_file(pair))
+            write_table(ten_minute_df(pair, minute_df=minute_df), out_dir / train_10min_file(pair))
 
 
 def write_test_files(*, out_dir: Path, scoring_fastlog_dir: Path) -> None:
     """Write the scoring-day minute table and the sample submission under ``out_dir``."""
     minutes = scoring_minute_df(fastlog_dirs=[scoring_fastlog_dir], lead=TEST_MARGIN, trail=TEST_MARGIN)
-    write_parquet_atomic(minutes, out_dir / TEST_FILE)
+    write_table(minutes, out_dir / TEST_FILE)
     write_submission(copy_upstream_submission(minutes[minutes["in_period"]]), out_dir / SAMPLE_SUBMISSION_FILE)
 
 

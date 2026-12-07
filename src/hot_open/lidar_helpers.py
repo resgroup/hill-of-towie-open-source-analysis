@@ -48,7 +48,7 @@ def load_zx_lidar_10min_data(  # noqa: C901
     dfs = []
     for fname, expected_date in tqdm(files_to_read, desc=f"Reading {lidar_unit_id} 10-min parquet files", disable=None):
         _df = read_parquet(fname)
-        _df = _df.drop(columns=[x for x in _df.columns if x.startswith("Checksum")])
+        _df = _df.drop(columns=[x for x in _df.columns if x.startswith("Checksum")]).copy()
         # find a good timestamp column
         if "Timestamp (ISO 8601)" in _df.columns:
             _df["timestamp"] = pd.to_datetime(_df["Timestamp (ISO 8601)"], utc=True)

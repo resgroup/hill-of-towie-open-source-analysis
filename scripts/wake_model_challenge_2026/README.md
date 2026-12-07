@@ -117,12 +117,17 @@ The station number is the turbine number plus 2304509.
 
 The second folder, `lidar_data/timeseries/<unit>/`, is in the layout of the datapack's `lidar_data` and holds
 LiDAR data that describes the inflow, for two of the upstream turbines. It is there to use as an input if you
-want it, for each period and the hour either side:
+want it. The files are whole UTC days: every day that a period, or the hour either side of it, falls on.
 
 - **The ZXTM on T07 (unit 5060) for the T07 → T08 and T07 → T04 periods**, high-resolution and 10-minute files.
   T07 is the upstream turbine in these periods, so the ZXTM looks at the wind arriving at T07, and it gives a wind
   speed that does not depend on T07's nacelle anemometer. T07's yaw direction is in the fastlog for these days, so
-  you know where the ZXTM points.
+  you know where the ZXTM points. The ZXTM turns with the nacelle, so its left-right difference changes with
+  T07's yaw misalignment as well as with the wind: compare its range in the scoring periods with the training
+  data before you rely on it.
+  `load_zx_lidar_10min_data` with `lidar_unit_id="5060"` reads the ZXTM's 10-minute files, which are not in the
+  [pre-built tables](#pre-built-minute-tables). Their `Wind Yaw Misalignment` columns have the opposite sign to
+  the [yaw misalignment](#tags-that-matter) used here.
 - **The ZX300 ground LiDAR (unit 2428) for the T11 → T14 periods**, 10-minute files. It stands about 280 m north
   of T11 and measures wind speed and direction at eleven heights from 17 m to 263 m, so it gives shear and veer.
   The 58 m columns are at hub height. Each row is indexed by the start of its 10 minutes.
@@ -130,6 +135,9 @@ want it, for each period and the hour either side:
 There is no ZXTM data for the T03 → T07 periods, where it is what you predict, and no LiDAR data for T03.
 
 ```python
+from pathlib import Path
+
+import pandas as pd
 from hot_open.lidar_helpers import load_zx_lidar_10min_data
 from hot_open.wake_model_challenge.zxtm import load_zxtm_minute_df
 
@@ -261,7 +269,8 @@ you will compute for the scoring days.
 The challenge's Kaggle page has the minute tables already built, so you can start modelling without loading any
 1 Hz data. They hold exactly the values the functions above return, with a `pair` column added, and are written by
 [`make_kaggle_data.py`](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/scripts/wake_model_challenge_2026/make_kaggle_data.py).
-Every table is a parquet file indexed by `timestamp_utc`, the start of the minute (or of the 10 minutes) in UTC. The files need only
+Every table is a parquet file indexed by `timestamp_utc`, the start of the minute (or of the 10 minutes) in UTC:
+it is the index, not a column, so call `reset_index()` if you want it as one. The files need only
 pandas and pyarrow to read; the package is needed for the scoring functions. The examples read them with the
 package's `read_parquet`, which is `pandas.read_parquet` made safe on Python 3.13, where reading a local file
 the plain way can hang as the interpreter exits.
@@ -391,6 +400,8 @@ assumes T07 faces T03's wind direction. Geometry, as confirmed by ZX Lidars and 
   right are as seen from the nacelle looking upwind. The values to predict are at **range 126 m, segment height
   59.0 m** (hub height): datapack columns `Left LOS Speed (m/s) at Rotor Segment Height 59.0m` and the `Right`
   equivalent, in rows with `Range (m)` equal to 126. The beams there are about 33 m either side of the axis.
+  The scan circle at 126 m does not reach down to the lowest segment height, 26.2 m, so that column is always
+  empty at this range.
   (The data dictionary calls the range the distance "along the beam axis"; it means this cone axis.)
 - When the wind direction is greater than the bearing to T03 (wind from further west), T03's wake passes T07 on
   the Left beam's side, so Left is the slower beam and L−R is negative; with the wind from the other side it is
@@ -574,6 +585,7 @@ score_training(predictions, truth=truth)
   from hot_open.wake_model_challenge.scoring import score_training_10min
 
   truth_10min = read_parquet("train_T07_T08_10min.parquet")  # or training_truth_10min(...)
+  # minute_predictions: your model's per-minute predictions for T07 -> T08, indexed by UTC minute
   predictions_10min = minute_predictions[["downstream_power_kW"]].resample("10min").mean()
   score_training_10min(predictions_10min, truth_10min=truth_10min)
   ```
@@ -683,8 +695,9 @@ night of 2026-02-20 a fitted `k` made the T07 power error larger than `k` = 1. C
 [`baseline_training_scores.py`](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/scripts/wake_model_challenge_2026/baseline_training_scores.py) scores this example's method and the copy of the
 upstream turbine with `score_training` on the datapack, January to April 2026, for the three pairs whose
 downstream turbine has 1 Hz power. Both are scored on the same minutes, with `k` fitted per upstream turbine as in
-the example. With `--kaggle-dir <folder>` it reads the [pre-built minute tables](#pre-built-minute-tables) and
-takes a few minutes; without it, it loads the 1 Hz data first:
+the example. Like the example it needs the clone and `uv sync --group wake-model-challenge`. With
+`--kaggle-dir <folder>` it reads the [pre-built minute tables](#pre-built-minute-tables) and takes 3 to 15
+minutes, depending on the machine; without it, it loads the 1 Hz data first:
 
 | Pair | Baseline | Power RMSE | Scored minutes | L−R RMSE | Scored blocks |
 |---|---|---|---|---|---|

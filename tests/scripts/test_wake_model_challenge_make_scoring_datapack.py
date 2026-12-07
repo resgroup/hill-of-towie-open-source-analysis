@@ -18,6 +18,8 @@ from scripts.wake_model_challenge_2026.make_scoring_datapack import (
     organiser_fastlog_files,
     organiser_lidar_files,
     participant_files,
+    participant_lidar_days,
+    participant_lidar_files,
     period_days,
     turbine_days,
     zxtm_days,
@@ -61,7 +63,7 @@ def _source(tmp_path: Path, pairs: tuple[TurbinePair, ...] = SMALL_PAIRS) -> tup
     """Write a fake source Filestore and lidar folder holding every file the packs need, and some they must not."""
     filestore, lidar = tmp_path / "source" / "Filestore", tmp_path / "source" / "lidar_data"
     _write_sources(filestore, [*participant_files(pairs), *organiser_fastlog_files(pairs)])
-    _write_sources(lidar, organiser_lidar_files(pairs))
+    _write_sources(lidar, [*organiser_lidar_files(pairs), *participant_lidar_files(pairs)])
     _write_sources(
         filestore,
         [
@@ -184,6 +186,7 @@ def test_copies_the_listed_files_byte_for_byte_and_nothing_else(tmp_path: Path) 
     assert files_under(out / "participant") == {
         Path(MANIFEST_NAME),
         *(Path("turbine_fastlog/Filestore") / file for file in participant_files(SMALL_PAIRS)),
+        *(Path("lidar_data") / file for file in participant_lidar_files(SMALL_PAIRS)),
     }
     assert files_under(organiser_store) == set(organiser_fastlog_files(SMALL_PAIRS))
     assert files_under(out / "organiser_only" / "lidar_data") == set(organiser_lidar_files(SMALL_PAIRS))
@@ -222,8 +225,10 @@ def test_manifest_lists_every_file_with_its_size_and_sha256(tmp_path: Path) -> N
     manifest = pd.read_csv(tmp_path / "a" / "participant" / MANIFEST_NAME)
     assert list(manifest.columns) == ["path", "size_bytes", "sha256"]
     assert manifest["path"].is_monotonic_increasing
-    assert len(manifest) == len(participant_files(SMALL_PAIRS)) == 2 * 3 * 17
-    row = manifest.iloc[0]
+    assert len(participant_files(SMALL_PAIRS)) == 2 * 3 * 17
+    assert len(participant_lidar_files(SMALL_PAIRS)) == 2 * 2
+    assert len(manifest) == 2 * 3 * 17 + 2 * 2
+    row = manifest[manifest["path"].str.startswith("turbine_fastlog/")].iloc[0]
     content = (tmp_path / "a" / "participant" / row["path"]).read_bytes()
     assert row["path"].startswith("turbine_fastlog/Filestore/FL/HOT/2304512/2026-08-31/")
     assert row["size_bytes"] == len(content)
@@ -258,7 +263,7 @@ def test_missing_source_files_stop_the_run_before_anything_is_copied(
             allow_missing=True,
         )
     assert "3 source files are missing" in caplog.text
-    assert len(manifests["participant"]) == 2 * 3 * 17 - 1
+    assert len(manifests["participant"]) == 2 * 3 * 17 - 1 + 2 * 2
     assert len(manifests["organiser_only"]) == 2 * 3 * 6 - 1 + 4 - 1
 
 
@@ -297,3 +302,32 @@ def test_a_pack_left_empty_by_allow_missing_gets_an_empty_manifest(
     assert manifests["organiser_only"].empty
     assert pd.read_csv(tmp_path / "out" / "organiser_only" / MANIFEST_NAME).empty
     assert "organiser_only: 0 turbine-days, 0 files (0 of them LiDAR), 0 bytes" in caplog.text
+
+
+def test_participant_lidar_is_the_zxtm_for_t07s_periods_and_the_zx300_10_minute_files_for_t11s() -> None:
+    """Participants get the ZXTM where T07 is upstream and the ZX300 for T11, for each period and the hour around it."""
+    files = {file.as_posix() for file in participant_lidar_files()}
+
+    assert participant_lidar_days(upstream="T07") == _days(
+        "2026-07-18", "2026-07-19", "2026-08-20", "2026-08-21", "2026-10-10", "2026-10-11"
+    )
+    assert participant_lidar_days(upstream="T11") == _days(
+        "2026-07-30", "2026-07-31", "2026-09-10", "2026-09-11", "2026-10-16"
+    )
+    assert "timeseries/5060/Wind_ZTM5060@Y2026_M10_D10.parquet" in files
+    assert "timeseries/5060/Wind10_ZTM5060@Y2026_M10_D10.parquet" in files
+    assert "timeseries/2428/Wind10_2428@Y2026_M09_D10.parquet" in files
+    assert not [file for file in files if "/Wind_2428@" in file]
+    assert len(files) == 6 * 2 + 5
+    assert not files & {file.as_posix() for file in organiser_lidar_files()}
+
+
+def test_refuses_a_participant_pack_holding_the_zxtm_on_a_day_it_is_scored() -> None:
+    """T07's ZXTM is the truth of T03 -> T07, so a T07-upstream period on such a day must stop the build."""
+    pairs = (
+        _pair("T03", "T07", ("2026-09-01 02:00", "2026-09-01 04:30"), lidar=True),
+        _pair("T07", "T04", ("2026-09-01 12:00", "2026-09-01 14:00")),
+    )
+
+    with pytest.raises(ValueError, match="ZXTM on days it is scored: 2026-09-01"):
+        participant_lidar_files(pairs)

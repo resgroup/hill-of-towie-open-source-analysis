@@ -182,6 +182,7 @@ def load_zx_lidar_fl_data(  # noqa: C901, PLR0912, PLR0913, PLR0915
     add_air_density: bool = False,
 ) -> pd.DataFrame:
     """Return ZX LiDAR fastlog dataframe for any wind farm."""
+    key_args: dict[str, Any] = {"bad_values": list(ZX_BAD_VALUES)} if remove_bad_values else {}
     cache_key = create_consistent_hash(
         data_dir=data_dir.resolve(),
         lidar_unit_id=lidar_unit_id,
@@ -189,6 +190,7 @@ def load_zx_lidar_fl_data(  # noqa: C901, PLR0912, PLR0913, PLR0915
         end_dt_excl=end_dt_excl,
         remove_bad_values=remove_bad_values,
         add_air_density=add_air_density,
+        **key_args,
     )
     cache_path = (
         get_cache_dir()

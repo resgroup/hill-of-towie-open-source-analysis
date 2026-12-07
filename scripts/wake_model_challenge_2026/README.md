@@ -176,8 +176,8 @@ from hot_open.wake_model_challenge.scoring import PAIRS_BY_NAME
 minutes = minute_df_for_period(
     ["T03", "T07"],
     free_stream_wtg="T03",
-    start=pd.Timestamp("2026-01-01", tz="UTC"),
-    end_excl=pd.Timestamp("2026-05-01", tz="UTC"),
+    start_dt=pd.Timestamp("2026-01-01", tz="UTC"),
+    end_dt_excl=pd.Timestamp("2026-05-01", tz="UTC"),
     extra_tags=[TOGGLE_COL],  # adds the toggle-on and toggle-off columns
     allow_missing_days=True,
 )
@@ -496,8 +496,8 @@ from hot_open.wake_model_challenge.truth import training_truth
 
 truth = training_truth(
     PAIRS_BY_NAME["T03->T07"],
-    start=pd.Timestamp("2026-02-20 00:00", tz="UTC"),
-    end_excl=pd.Timestamp("2026-02-20 04:20", tz="UTC"),
+    start_dt=pd.Timestamp("2026-02-20 00:00", tz="UTC"),
+    end_dt_excl=pd.Timestamp("2026-02-20 04:20", tz="UTC"),
 )
 predictions = pd.DataFrame(index=truth.index, columns=list(VALUE_COLS), dtype=float)
 # fill predictions["downstream_power_kW"] and, for T03 -> T07, the two LOS columns from your model

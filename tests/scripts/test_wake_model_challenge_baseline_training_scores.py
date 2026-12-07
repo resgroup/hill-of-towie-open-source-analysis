@@ -47,7 +47,9 @@ def test_baselines_are_scored_on_the_same_minutes_of_a_training_period(
     monkeypatch.setattr(minute_data, "load_period_fl_df", lambda *_, **__: fl_df)
     monkeypatch.setattr(truth_module, "load_zxtm_minute_df", lambda **_: los)
 
-    scores = baseline_training_scores(metadata_df=METADATA, start=START, end_excl=END_EXCL, pair_names=("T03->T07",))
+    scores = baseline_training_scores(
+        metadata_df=METADATA, start_dt=START, end_dt_excl=END_EXCL, pair_names=("T03->T07",)
+    )
 
     assert scores["baseline"].tolist() == [COPY_UPSTREAM, FLORIS_EXAMPLE]
     assert scores["power_minutes"].tolist() == [10, 10]

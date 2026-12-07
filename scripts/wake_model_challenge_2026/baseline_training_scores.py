@@ -128,8 +128,8 @@ def floris_predictions(
 def baseline_training_scores(
     *,
     metadata_df: pd.DataFrame,
-    start: pd.Timestamp = TRAINING_START,
-    end_excl: pd.Timestamp = TRAINING_END_EXCL,
+    start_dt: pd.Timestamp = TRAINING_START,
+    end_dt_excl: pd.Timestamp = TRAINING_END_EXCL,
     pair_names: tuple[str, ...] = PAIR_NAMES,
 ) -> pd.DataFrame:
     """Return one row per pair and baseline with its ``score_training`` terms."""
@@ -141,8 +141,8 @@ def baseline_training_scores(
             minute_df_for_period(
                 [pair.upstream, pair.downstream],
                 free_stream_wtg=pair.upstream,
-                start=start,
-                end_excl=end_excl,
+                start_dt=start_dt,
+                end_dt_excl=end_dt_excl,
                 allow_missing_days=True,
             ),
             pair=pair,

@@ -53,8 +53,8 @@ MINUTES_PER_TEN_MINUTES = 10
 def _truth_for_period(  # noqa: PLR0913
     pair: TurbinePair,
     *,
-    start: pd.Timestamp,
-    end_excl: pd.Timestamp,
+    start_dt: pd.Timestamp,
+    end_dt_excl: pd.Timestamp,
     fastlog_dirs: Sequence[Path],
     lidar_dir: Path | None,
     allow_missing_data: bool = False,
@@ -63,8 +63,8 @@ def _truth_for_period(  # noqa: PLR0913
     minute_df = minute_df_for_period(
         wtgs,
         free_stream_wtg=pair.upstream,
-        start=start,
-        end_excl=end_excl,
+        start_dt=start_dt,
+        end_dt_excl=end_dt_excl,
         fastlog_dirs=fastlog_dirs,
         allow_missing_days=allow_missing_data,
     )
@@ -114,41 +114,43 @@ def _truth_from_minutes(
     return truth[list(TRUTH_COLS)]
 
 
-def _check_public_period(start: pd.Timestamp, end_excl: pd.Timestamp) -> tuple[pd.Timestamp, pd.Timestamp]:
-    if start.tzinfo is None or end_excl.tzinfo is None:
-        msg = "start and end_excl must be timezone-aware"
+def _check_public_period(start_dt: pd.Timestamp, end_dt_excl: pd.Timestamp) -> tuple[pd.Timestamp, pd.Timestamp]:
+    if start_dt.tzinfo is None or end_dt_excl.tzinfo is None:
+        msg = "start_dt and end_dt_excl must be timezone-aware"
         raise ValueError(msg)
-    start, end_excl = start.tz_convert("UTC"), end_excl.tz_convert("UTC")
-    if end_excl > PUBLIC_DATA_END_EXCL:
+    start_dt, end_dt_excl = start_dt.tz_convert("UTC"), end_dt_excl.tz_convert("UTC")
+    if end_dt_excl > PUBLIC_DATA_END_EXCL:
         msg = f"training truth is only built for the public datapack, which ends before {PUBLIC_DATA_END_EXCL}"
         raise ValueError(msg)
-    if end_excl <= start:
-        msg = f"end_excl {end_excl} is not after start {start}"
+    if end_dt_excl <= start_dt:
+        msg = f"end_dt_excl {end_dt_excl} is not after start_dt {start_dt}"
         raise ValueError(msg)
-    return start, end_excl
+    return start_dt, end_dt_excl
 
 
 def training_truth(
     pair: TurbinePair,
     *,
-    start: pd.Timestamp,
-    end_excl: pd.Timestamp,
+    start_dt: pd.Timestamp,
+    end_dt_excl: pd.Timestamp,
     fastlog_dirs: Sequence[Path] | None = None,
     lidar_dir: Path | None = None,
 ) -> pd.DataFrame:
-    """Return the measured values for ``pair`` from ``start`` to ``end_excl``, one row per minute, as the scorer uses.
+    """Return the measured values for ``pair`` from ``start_dt`` to ``end_dt_excl``, one row per minute.
 
-    The frame has the ``scoring.TRUTH_COLS``, indexed by UTC minute start. ``start`` and ``end_excl`` are
+    They are as the scorer uses them.
+
+    The frame has the ``scoring.TRUTH_COLS``, indexed by UTC minute start. ``start_dt`` and ``end_dt_excl`` are
     timezone-aware and must lie in the public datapack (before ``PUBLIC_DATA_END_EXCL``). ``fastlog_dirs`` defaults
     to the configured filestore and ``lidar_dir`` to ``lidar_data`` in the data directory. Both turbines need 1 Hz
     fastlog; otherwise see ``training_truth_10min``. Long periods are loaded in blocks of days; days without data
     leave the values empty.
     """
-    start, end_excl = _check_public_period(start, end_excl)
+    start_dt, end_dt_excl = _check_public_period(start_dt, end_dt_excl)
     return _truth_for_period(
         pair,
-        start=start,
-        end_excl=end_excl,
+        start_dt=start_dt,
+        end_dt_excl=end_dt_excl,
         fastlog_dirs=fastlog_dirs if fastlog_dirs is not None else [get_filestore_dir()],
         lidar_dir=lidar_dir,
         allow_missing_data=True,
@@ -186,7 +188,7 @@ def training_truth_from_minutes(
 
 
 def _upstream_minutes_for_period(
-    minute_df: pd.DataFrame, pair: TurbinePair, *, start: pd.Timestamp, end_excl: pd.Timestamp
+    minute_df: pd.DataFrame, pair: TurbinePair, *, start_dt: pd.Timestamp, end_dt_excl: pd.Timestamp
 ) -> pd.DataFrame:
     index = pd.DatetimeIndex(minute_df.index)
     if index.tz is None:
@@ -201,7 +203,7 @@ def _upstream_minutes_for_period(
             "as the free stream"
         )
         raise ValueError(msg)
-    minutes = pd.date_range(start, end_excl, freq="1min", inclusive="left", name=TIMESTAMP_COL)
+    minutes = pd.date_range(start_dt, end_dt_excl, freq="1min", inclusive="left", name=TIMESTAMP_COL)
     minute_df = minute_df[needed].reindex(minutes)
     minute_df[UPSTREAM_SCORED_COL] = minute_df[UPSTREAM_SCORED_COL].astype("boolean").fillna(value=False).astype(bool)
     return minute_df
@@ -210,8 +212,8 @@ def _upstream_minutes_for_period(
 def training_truth_10min(  # noqa: PLR0913
     pair: TurbinePair,
     *,
-    start: pd.Timestamp,
-    end_excl: pd.Timestamp,
+    start_dt: pd.Timestamp,
+    end_dt_excl: pd.Timestamp,
     fastlog_dirs: Sequence[Path] | None = None,
     data_dir: Path | None = None,
     minute_df: pd.DataFrame | None = None,
@@ -219,28 +221,28 @@ def training_truth_10min(  # noqa: PLR0913
     """Return 10-minute measured values for ``pair``, with the downstream power from the 10-minute SCADA.
 
     For a pair whose downstream turbine has no 1 Hz power, such as T07 -> T08. One row per 10 minutes, indexed by UTC
-    start; ``start`` and ``end_excl`` must be on 10-minute boundaries in the public datapack. The upstream columns
+    start; ``start_dt`` and ``end_dt_excl`` must be on 10-minute boundaries in the public datapack. The upstream columns
     are 10-minute means of its minute values, NaN unless all ten minutes are present, and
     ``UPSTREAM_SCORED_MINUTES_COL`` counts the minutes passing the upstream part of the scored-minute filter. Whether
     the downstream turbine operated normally is not known. The upstream fastlog is read from ``fastlog_dirs`` unless
     ``minute_df``, a minute table for the period with the upstream turbine as the free stream, is given.
     ``data_dir`` defaults to the configured data directory.
     """
-    start, end_excl = _check_public_period(start, end_excl)
+    start_dt, end_dt_excl = _check_public_period(start_dt, end_dt_excl)
     ten_min = pd.Timedelta(minutes=MINUTES_PER_TEN_MINUTES)
-    if start != start.floor("10min") or end_excl != end_excl.floor("10min"):
-        msg = "start and end_excl must be on 10-minute boundaries"
+    if start_dt != start_dt.floor("10min") or end_dt_excl != end_dt_excl.floor("10min"):
+        msg = "start_dt and end_dt_excl must be on 10-minute boundaries"
         raise ValueError(msg)
     if minute_df is None:
         minute_df = upstream_minute_df(
             pair,
-            start=start,
-            end_excl=end_excl,
+            start_dt=start_dt,
+            end_dt_excl=end_dt_excl,
             fastlog_dirs=fastlog_dirs if fastlog_dirs is not None else [get_filestore_dir()],
             allow_missing_days=True,
         )
     else:
-        minute_df = _upstream_minutes_for_period(minute_df, pair, start=start, end_excl=end_excl)
+        minute_df = _upstream_minutes_for_period(minute_df, pair, start_dt=start_dt, end_dt_excl=end_dt_excl)
     means = minute_df[["ws_raw", UPSTREAM_POWER_COL]].resample(ten_min).mean()
     wd = circ_mean_resample_degrees(minute_df[["wd"]], resample_timedelta=ten_min)["wd"]
     complete = minute_df[["wd", "ws_raw", UPSTREAM_POWER_COL]].notna().all(axis=1).resample(ten_min).sum()
@@ -255,10 +257,10 @@ def training_truth_10min(  # noqa: PLR0913
     scada_df = load_hot_10min_data(
         data_dir=data_dir if data_dir is not None else get_data_dir(),
         wtg_numbers=[int(pair.downstream[1:])],
-        start_dt=start,
-        end_dt_excl=end_excl,
+        start_dt=start_dt,
+        end_dt_excl=end_dt_excl,
     )
-    index = pd.date_range(start, end_excl, freq=ten_min, inclusive="left", name=TIMESTAMP_COL)
+    index = pd.date_range(start_dt, end_dt_excl, freq=ten_min, inclusive="left", name=TIMESTAMP_COL)
     result = upstream.reindex(index)
     result[DOWNSTREAM_POWER_COL] = scada_df[(pair.downstream, SCADA_POWER_COL)].reindex(index).to_numpy()
     result.insert(0, PAIR_COL, pair.name)

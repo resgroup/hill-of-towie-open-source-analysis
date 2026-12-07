@@ -108,7 +108,7 @@ def ten_minute_df(pair: TurbinePair, *, minute_df: pd.DataFrame) -> pd.DataFrame
     column is NaN in a block where any of its ten minutes is.
     """
     start, end_excl = minute_df.index.min(), minute_df.index.max() + pd.Timedelta(minutes=1)
-    ten_min_df = training_truth_10min(pair, start=start, end_excl=end_excl, minute_df=minute_df)
+    ten_min_df = training_truth_10min(pair, start_dt=start, end_dt_excl=end_excl, minute_df=minute_df)
     for col in TEN_MINUTE_EXTRA_COLS:
         blocks = minute_df[col].resample("10min")
         ten_min_df[col] = blocks.mean().where(blocks.count() == MINUTES_PER_TEN_MINUTES).reindex(ten_min_df.index)
@@ -116,14 +116,14 @@ def ten_minute_df(pair: TurbinePair, *, minute_df: pd.DataFrame) -> pd.DataFrame
 
 
 def zxtm_minute_means_for_period(
-    *, start: pd.Timestamp, end_excl: pd.Timestamp, lidar_dir: Path | None = None
+    *, start_dt: pd.Timestamp, end_dt_excl: pd.Timestamp, lidar_dir: Path | None = None
 ) -> pd.DataFrame:
-    """Return ``load_zxtm_minute_df`` from ``start`` to ``end_excl``, loaded a month at a time.
+    """Return ``load_zxtm_minute_df`` from ``start_dt`` to ``end_dt_excl``, loaded a month at a time.
 
     ``lidar_dir`` defaults to ``lidar_data`` in the configured data directory. Months without ZXTM data are left
     out, so the result can have fewer minutes than the period.
     """
-    edges = [start, *pd.date_range(start, end_excl, freq="MS", inclusive="neither"), end_excl]
+    edges = [start_dt, *pd.date_range(start_dt, end_dt_excl, freq="MS", inclusive="neither"), end_dt_excl]
     parts = []
     for block_start, block_end_excl in pairwise(edges):
         logger.info("ZXTM minute means from %s", block_start)
@@ -137,12 +137,12 @@ def zxtm_minute_means_for_period(
 def train_minute_df(
     pair: TurbinePair,
     *,
-    start: pd.Timestamp = TRAIN_START,
-    end_excl: pd.Timestamp = TRAIN_END_EXCL,
+    start_dt: pd.Timestamp = TRAIN_START,
+    end_dt_excl: pd.Timestamp = TRAIN_END_EXCL,
     fastlog_dirs: list[Path] | None = None,
     los_minutes: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
-    """Return ``pair``'s training minute table from ``start`` to ``end_excl``, with columns named by role.
+    """Return ``pair``'s training minute table from ``start_dt`` to ``end_dt_excl``, with columns named by role.
 
     The downstream turbine's columns are there only if it is one of the ``FASTLOG_WTGS``. For a LiDAR pair,
     ``los_minutes`` (from ``zxtm.load_zxtm_minute_df``) gives the ``scoring.LOS_COLS``. ``fastlog_dirs`` defaults to
@@ -152,8 +152,8 @@ def train_minute_df(
     minute_df = minute_df_for_period(
         wtgs,
         free_stream_wtg=pair.upstream,
-        start=start,
-        end_excl=end_excl,
+        start_dt=start_dt,
+        end_dt_excl=end_dt_excl,
         fastlog_dirs=fastlog_dirs,
         extra_tags=[TOGGLE_COL],
         allow_missing_days=True,
@@ -170,16 +170,16 @@ def train_minute_df(
 
 
 def write_train_files(
-    *, out_dir: Path, start: pd.Timestamp = TRAIN_START, end_excl: pd.Timestamp = TRAIN_END_EXCL
+    *, out_dir: Path, start_dt: pd.Timestamp = TRAIN_START, end_dt_excl: pd.Timestamp = TRAIN_END_EXCL
 ) -> None:
     """Write every pair's training table, the 10-minute tables and the ZXTM minute means under ``out_dir``."""
-    los_minutes = zxtm_minute_means_for_period(start=start, end_excl=end_excl)
+    los_minutes = zxtm_minute_means_for_period(start_dt=start_dt, end_dt_excl=end_dt_excl)
     flat = los_minutes.copy()
     flat.columns = ["|".join(str(level) for level in col) for col in los_minutes.columns]
     write_table(flat, out_dir / ZXTM_FILE)
     for pair in PAIRS:
         logger.info("training minutes for %s", pair.name)
-        minute_df = train_minute_df(pair, start=start, end_excl=end_excl, los_minutes=los_minutes)
+        minute_df = train_minute_df(pair, start_dt=start_dt, end_dt_excl=end_dt_excl, los_minutes=los_minutes)
         write_table(minute_df, out_dir / train_file(pair))
         if pair.downstream not in FASTLOG_WTGS:
             write_table(ten_minute_df(pair, minute_df=minute_df), out_dir / train_10min_file(pair))

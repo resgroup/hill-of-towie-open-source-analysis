@@ -211,7 +211,11 @@ def fit_toggle_off_k(*, minute_df: pd.DataFrame, fmodel: FlorisModel, turbine_na
 def load_minute_df() -> pd.DataFrame:
     """Load the 1 Hz fastlog for ``WTGS`` and return the minute DataFrame for the ``WINDOW_START`` window."""
     fl_df = load_period_fl_df(
-        WTGS, start=WINDOW_START, end_excl=WINDOW_END_EXCL, fastlog_dirs=[get_filestore_dir()], extra_tags=[TOGGLE_COL]
+        WTGS,
+        start_dt=WINDOW_START,
+        end_dt_excl=WINDOW_END_EXCL,
+        fastlog_dirs=[get_filestore_dir()],
+        extra_tags=[TOGGLE_COL],
     )
     minute_df = make_minute_df(fl_df, free_stream_wtg=FREE_STREAM_WTG, wtgs=WTGS)
     return minute_df.loc[(minute_df.index >= WINDOW_START) & (minute_df.index < WINDOW_END_EXCL)]

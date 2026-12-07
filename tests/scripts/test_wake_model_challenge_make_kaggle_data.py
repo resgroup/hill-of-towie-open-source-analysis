@@ -35,8 +35,8 @@ N_MINUTES = 12
 END_EXCL = START + pd.Timedelta(minutes=N_MINUTES)
 
 
-def _fake_load(wtgs: list[str], *, start: pd.Timestamp, end_excl: pd.Timestamp, **_: object) -> pd.DataFrame:
-    return one_hz_fl_df(wtgs=wtgs, start=start, n_minutes=int((end_excl - start) / pd.Timedelta(minutes=1)))
+def _fake_load(wtgs: list[str], *, start_dt: pd.Timestamp, end_dt_excl: pd.Timestamp, **_: object) -> pd.DataFrame:
+    return one_hz_fl_df(wtgs=wtgs, start=start_dt, n_minutes=int((end_dt_excl - start_dt) / pd.Timedelta(minutes=1)))
 
 
 def test_train_table_scores_as_the_challenge_does_after_a_parquet_round_trip(
@@ -57,7 +57,7 @@ def test_train_table_scores_as_the_challenge_does_after_a_parquet_round_trip(
     los.columns = los.columns.set_names(SEGMENT_LEVELS)
     pair = PAIRS_BY_NAME["T03->T07"]
 
-    train = train_minute_df(pair, start=START, end_excl=END_EXCL, fastlog_dirs=[tmp_path], los_minutes=los)
+    train = train_minute_df(pair, start_dt=START, end_dt_excl=END_EXCL, fastlog_dirs=[tmp_path], los_minutes=los)
     train.to_parquet(tmp_path / "train.parquet")
     train = read_parquet(tmp_path / "train.parquet")
 
@@ -80,7 +80,7 @@ def test_train_table_has_no_downstream_columns_for_a_turbine_without_fastlog(
     """T08 has no 1 Hz data in the datapack, so its table must be built from T07 alone."""
     monkeypatch.setattr(minute_data, "load_period_fl_df", _fake_load)
 
-    train = train_minute_df(PAIRS_BY_NAME["T07->T08"], start=START, end_excl=END_EXCL, fastlog_dirs=[tmp_path])
+    train = train_minute_df(PAIRS_BY_NAME["T07->T08"], start_dt=START, end_dt_excl=END_EXCL, fastlog_dirs=[tmp_path])
 
     assert UPSTREAM_POWER_COL in train.columns
     assert not [col for col in train.columns if col.startswith("downstream_")]

@@ -66,14 +66,14 @@ logger = logging.getLogger(__name__)
 
 
 def period_minute_df(
-    pair: TurbinePair, *, start: pd.Timestamp, end_excl: pd.Timestamp, fastlog_dirs: list[Path]
+    pair: TurbinePair, *, start_dt: pd.Timestamp, end_dt_excl: pd.Timestamp, fastlog_dirs: list[Path]
 ) -> pd.DataFrame:
     """Return the FLORIS inputs for every minute of one scoring period, from the upstream turbine's fastlog only.
 
     ``fit_k`` marks the minutes that pass the scoring filter on the upstream turbine, before any gap is filled.
     """
     wtg = pair.upstream
-    minute_df = upstream_minute_df(pair, start=start, end_excl=end_excl, fastlog_dirs=fastlog_dirs)
+    minute_df = upstream_minute_df(pair, start_dt=start_dt, end_dt_excl=end_dt_excl, fastlog_dirs=fastlog_dirs)
     minute_df["fit_k"] = (
         minute_df[UPSTREAM_SCORED_COL]
         & minute_df[FREE_STREAM_COLS].notna().all(axis=1)
@@ -85,14 +85,14 @@ def period_minute_df(
         logger.info(
             "%s %s: %d minutes with a filled free-stream input, %d with yaw misalignment set to zero",
             pair.name,
-            start,
+            start_dt,
             n_filled,
             n_no_yaw,
         )
     minute_df[FREE_STREAM_COLS] = minute_df[FREE_STREAM_COLS].ffill().bfill()
     minute_df[UPSTREAM_YAW_MISALIGNMENT_COL] = minute_df[UPSTREAM_YAW_MISALIGNMENT_COL].fillna(0.0)
     if minute_df[FREE_STREAM_COLS].isna().any(axis=None):
-        msg = f"no usable {wtg} free-stream inputs from {start} to {end_excl}"
+        msg = f"no usable {wtg} free-stream inputs from {start_dt} to {end_dt_excl}"
         raise ValueError(msg)
     return minute_df
 
@@ -120,7 +120,7 @@ def make_example_submission(*, fastlog_dirs: list[Path], metadata_df: pd.DataFra
     for wtg in UPSTREAM_WTGS:
         pairs = [pair for pair in PAIRS if pair.upstream == wtg]
         minute_dfs = {
-            (pair.name, start): period_minute_df(pair, start=start, end_excl=end_excl, fastlog_dirs=fastlog_dirs)
+            (pair.name, start): period_minute_df(pair, start_dt=start, end_dt_excl=end_excl, fastlog_dirs=fastlog_dirs)
             for pair in pairs
             for start, end_excl in pair.periods
         }

@@ -231,9 +231,9 @@ def _lenient_fastlog_dir(wtg: str, *, days: pd.DatetimeIndex, fastlog_dirs: Sequ
 
 
 def _on_one_second_grid(
-    fl_df: pd.DataFrame, *, wtgs: Sequence[str], start: pd.Timestamp, end_excl: pd.Timestamp
+    fl_df: pd.DataFrame, *, wtgs: Sequence[str], start_dt: pd.Timestamp, end_dt_excl: pd.Timestamp
 ) -> pd.DataFrame:
-    index = pd.date_range(start, end_excl, freq="1s", inclusive="left", name="timestamp")
+    index = pd.date_range(start_dt, end_dt_excl, freq="1s", inclusive="left", name="timestamp")
     if fl_df.empty:
         return pd.DataFrame(np.nan, index=index, columns=pd.MultiIndex.from_product([list(wtgs), list(MINUTE_TAGS)]))
     fl_df = fl_df.reindex(index=index)
@@ -257,16 +257,16 @@ def concat_turbines(parts: Sequence[pd.DataFrame]) -> pd.DataFrame:
 def load_period_fl_df(  # noqa: PLR0913
     wtgs: Sequence[str],
     *,
-    start: pd.Timestamp,
-    end_excl: pd.Timestamp,
+    start_dt: pd.Timestamp,
+    end_dt_excl: pd.Timestamp,
     fastlog_dirs: Sequence[Path] | None = None,
     extra_tags: Sequence[str] = (),
     allow_missing_days: bool = False,
 ) -> pd.DataFrame:
     """Return the 1 Hz fastlog of ``wtgs`` for one period, with the status tags and power forward-filled.
 
-    The load starts at the midnight before ``start``, so tags logged on change have a value, and runs ``TI_WINDOW``
-    past ``end_excl``. ``ActLimit_Power`` and ``PowerRed_PowerRed`` are forward-filled without limit and power up to
+    The load starts at the midnight before ``start_dt``, so tags logged on change have a value, and runs ``TI_WINDOW``
+    past ``end_dt_excl``. ``ActLimit_Power`` and ``PowerRed_PowerRed`` are forward-filled without limit and power up to
     ``POWER_FFILL_LIMIT_S``. Each turbine is read from the first of ``fastlog_dirs`` (default: the configured
     filestore) that has its folder for the start day. The ``MINUTE_TAGS`` are loaded, plus any ``extra_tags``. A
     turbine with no power on a day raises ``ValueError`` unless ``allow_missing_days``, which leaves its values NaN
@@ -274,16 +274,16 @@ def load_period_fl_df(  # noqa: PLR0913
     """
     if fastlog_dirs is None:
         fastlog_dirs = [get_filestore_dir()]
-    load_start, load_end_excl = (start - TI_WINDOW).floor("D"), end_excl + TI_WINDOW
-    days = pd.date_range(start.floor("D"), end_excl, freq="D", inclusive="left")
+    load_start, load_end_excl = (start_dt - TI_WINDOW).floor("D"), end_dt_excl + TI_WINDOW
+    days = pd.date_range(start_dt.floor("D"), end_dt_excl, freq="D", inclusive="left")
     parts = []
     for wtg in wtgs:
         data_dir = (
             _lenient_fastlog_dir(wtg, days=days, fastlog_dirs=fastlog_dirs)
             if allow_missing_days
-            else fastlog_dir_for(wtg, day=start, fastlog_dirs=fastlog_dirs)
+            else fastlog_dir_for(wtg, day=start_dt, fastlog_dirs=fastlog_dirs)
         )
-        wtg_load_start = load_start if _has_day(wtg, day=load_start, fastlog_dir=data_dir) else start.floor("D")
+        wtg_load_start = load_start if _has_day(wtg, day=load_start, fastlog_dir=data_dir) else start_dt.floor("D")
         parts.append(
             load_hot_fl_data(
                 data_dir=data_dir,
@@ -295,8 +295,8 @@ def load_period_fl_df(  # noqa: PLR0913
         )
     fl_df = concat_turbines(parts)
     if allow_missing_days:
-        fl_df = _on_one_second_grid(fl_df, wtgs=wtgs, start=load_start, end_excl=load_end_excl)
-    missing = days_without_power(fl_df, wtgs=wtgs, start_dt=start, end_dt_excl=end_excl)
+        fl_df = _on_one_second_grid(fl_df, wtgs=wtgs, start_dt=load_start, end_dt_excl=load_end_excl)
+    missing = days_without_power(fl_df, wtgs=wtgs, start_dt=start_dt, end_dt_excl=end_dt_excl)
     if missing and not allow_missing_days:
         wtg, day = missing[0]
         msg = f"no fastlog power data for {wtg} on {day.date()}"
@@ -313,49 +313,49 @@ def load_period_fl_df(  # noqa: PLR0913
 
 
 def day_blocks(
-    start: pd.Timestamp, end_excl: pd.Timestamp, *, max_days: int = MAX_LOAD_DAYS
+    start_dt: pd.Timestamp, end_dt_excl: pd.Timestamp, *, max_days: int = MAX_LOAD_DAYS
 ) -> list[tuple[pd.Timestamp, pd.Timestamp]]:
-    """Split ``start`` to ``end_excl`` into consecutive blocks of at most ``max_days`` days, cut at midnights."""
+    """Split ``start_dt`` to ``end_dt_excl`` into consecutive blocks of at most ``max_days`` days, cut at midnights."""
     if max_days < 1:
         msg = f"max_days must be at least 1, got {max_days}"
         raise ValueError(msg)
-    edges = [start]
-    while (next_edge := (edges[-1] + pd.Timedelta(days=max_days)).floor("D")) < end_excl:
+    edges = [start_dt]
+    while (next_edge := (edges[-1] + pd.Timedelta(days=max_days)).floor("D")) < end_dt_excl:
         edges.append(next_edge)
-    return list(zip(edges, [*edges[1:], end_excl], strict=True))
+    return list(zip(edges, [*edges[1:], end_dt_excl], strict=True))
 
 
 def minute_df_for_period(  # noqa: PLR0913
     wtgs: Sequence[str],
     *,
     free_stream_wtg: str,
-    start: pd.Timestamp,
-    end_excl: pd.Timestamp,
+    start_dt: pd.Timestamp,
+    end_dt_excl: pd.Timestamp,
     fastlog_dirs: Sequence[Path] | None = None,
     extra_tags: Sequence[str] = (),
     allow_missing_days: bool = False,
 ) -> pd.DataFrame:
-    """Return ``make_minute_df`` for ``wtgs``, one row per minute from ``start`` to ``end_excl``.
+    """Return ``make_minute_df`` for ``wtgs``, one row per minute from ``start_dt`` to ``end_dt_excl``.
 
     Loads in blocks of ``MAX_LOAD_DAYS`` days, so months fit in memory. ``fastlog_dirs``, ``extra_tags`` and
     ``allow_missing_days`` are as for ``load_period_fl_df``; the toggle columns need the toggle tag in ``extra_tags``
     and are always boolean, False where the toggle is unknown. Progress is logged at INFO, one line per block.
     """
     parts = []
-    blocks = day_blocks(start, end_excl)
+    blocks = day_blocks(start_dt, end_dt_excl)
     for i, (block_start, block_end_excl) in enumerate(blocks, start=1):
         logger.info("minute data for %s: block %d of %d, from %s", ", ".join(wtgs), i, len(blocks), block_start)
         fl_df = load_period_fl_df(
             wtgs,
-            start=block_start,
-            end_excl=block_end_excl,
+            start_dt=block_start,
+            end_dt_excl=block_end_excl,
             fastlog_dirs=fastlog_dirs,
             extra_tags=extra_tags,
             allow_missing_days=allow_missing_days,
         )
         block = make_minute_df(fl_df, free_stream_wtg=free_stream_wtg, wtgs=wtgs)
         parts.append(block.loc[(block.index >= block_start) & (block.index < block_end_excl)])
-    index = pd.date_range(start, end_excl, freq="1min", inclusive="left", name=TIMESTAMP_COL)
+    index = pd.date_range(start_dt, end_dt_excl, freq="1min", inclusive="left", name=TIMESTAMP_COL)
     minute_df = pd.concat(parts).reindex(index)
     for col in minute_df.columns:
         if col.endswith(("_toggle_on", "_toggle_off")):
@@ -399,12 +399,12 @@ def upstream_scored_minutes(minute_df: pd.DataFrame, *, pair: TurbinePair) -> pd
 def upstream_minute_df(
     pair: TurbinePair,
     *,
-    start: pd.Timestamp,
-    end_excl: pd.Timestamp,
+    start_dt: pd.Timestamp,
+    end_dt_excl: pd.Timestamp,
     fastlog_dirs: Sequence[Path] | None = None,
     allow_missing_days: bool = False,
 ) -> pd.DataFrame:
-    """Return one row per minute from ``start`` to ``end_excl`` built from ``pair``'s upstream turbine alone.
+    """Return one row per minute from ``start_dt`` to ``end_dt_excl`` built from ``pair``'s upstream turbine alone.
 
     The columns are named as by ``pair_minute_df``, plus ``PAIR_COL`` and ``UPSTREAM_SCORED_COL``; gaps are NaN.
     ``fastlog_dirs`` and ``allow_missing_days`` are as for ``minute_df_for_period``.
@@ -413,8 +413,8 @@ def upstream_minute_df(
     minute_df = minute_df_for_period(
         [wtg],
         free_stream_wtg=wtg,
-        start=start,
-        end_excl=end_excl,
+        start_dt=start_dt,
+        end_dt_excl=end_dt_excl,
         fastlog_dirs=fastlog_dirs,
         allow_missing_days=allow_missing_days,
     )
@@ -442,7 +442,7 @@ def scoring_minute_df(
     parts = []
     for start, end_excl, name in SCORING_PERIODS:
         part = upstream_minute_df(
-            PAIRS_BY_NAME[name], start=start - lead, end_excl=end_excl + trail, fastlog_dirs=fastlog_dirs
+            PAIRS_BY_NAME[name], start_dt=start - lead, end_dt_excl=end_excl + trail, fastlog_dirs=fastlog_dirs
         )
         part[IN_PERIOD_COL] = (part.index >= start) & (part.index < end_excl)
         part[PERIOD_START_COL] = start

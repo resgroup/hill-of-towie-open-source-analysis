@@ -24,8 +24,10 @@ def test_copy_upstream_submission_is_valid_and_copies_power_and_wind_speed(
     """The package-only example must give a file the validator takes, even with a gap in the upstream data."""
     gap_start = SCORING_PERIODS[0][0]
 
-    def fake_load(wtgs: list[str], *, start: pd.Timestamp, end_excl: pd.Timestamp, **_: object) -> pd.DataFrame:
-        fl_df = one_hz_fl_df(wtgs=wtgs, start=start, n_minutes=int((end_excl - start) / pd.Timedelta(minutes=1)))
+    def fake_load(wtgs: list[str], *, start_dt: pd.Timestamp, end_dt_excl: pd.Timestamp, **_: object) -> pd.DataFrame:
+        fl_df = one_hz_fl_df(
+            wtgs=wtgs, start=start_dt, n_minutes=int((end_dt_excl - start_dt) / pd.Timedelta(minutes=1))
+        )
         fl_df[(wtgs[0], POWER_RED_COL)] = 0.0
         in_gap = (fl_df.index >= gap_start) & (fl_df.index < gap_start + pd.Timedelta(minutes=1))
         fl_df.loc[in_gap, [(wtgs[0], POWER_COL), (wtgs[0], WS_COL)]] = np.nan

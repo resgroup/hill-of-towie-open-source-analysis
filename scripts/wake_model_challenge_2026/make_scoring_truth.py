@@ -58,7 +58,9 @@ def make_scoring_truth(*, fastlog_dirs: list[Path], lidar_dir: Path) -> pd.DataF
     """Return the truth for every scoring period, indexed like ``submission_timestamps()``."""
     truth = pd.concat(
         [
-            _truth_for_period(pair, start=start, end_excl=end_excl, fastlog_dirs=fastlog_dirs, lidar_dir=lidar_dir)
+            _truth_for_period(
+                pair, start_dt=start, end_dt_excl=end_excl, fastlog_dirs=fastlog_dirs, lidar_dir=lidar_dir
+            )
             for pair in PAIRS
             for start, end_excl in pair.periods
         ]

@@ -56,7 +56,7 @@ def test_period_minute_df_fills_gaps_and_keeps_them_out_of_the_k_fit(monkeypatch
     fl_df.loc[minute(4), ("T03", POWER_COL)] = 100.0
     monkeypatch.setattr(minute_data, "load_period_fl_df", lambda *_, **__: fl_df)
 
-    minute_df = period_minute_df(PAIR, start=START, end_excl=END_EXCL, fastlog_dirs=[])
+    minute_df = period_minute_df(PAIR, start_dt=START, end_dt_excl=END_EXCL, fastlog_dirs=[])
 
     assert minute_df.index.equals(pd.date_range(START, END_EXCL, freq="1min", inclusive="left"))
     assert minute_df["fit_k"].tolist() == [True, False, False, False, False, True]

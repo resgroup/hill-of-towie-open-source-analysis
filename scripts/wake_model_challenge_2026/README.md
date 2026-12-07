@@ -211,6 +211,87 @@ changes, so power has several samples a second and a status tag may have one a d
 this way, check them against `make_minute_df` on a day or two, so that your training features match the ones
 you will compute for the scoring days.
 
+### Pre-built minute tables
+
+The challenge's Kaggle page has the minute tables already built, so you can start modelling without loading any
+1 Hz data. They hold exactly the values the functions above return, with a `pair` column added, and are written by
+[`make_kaggle_data.py`](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/scripts/wake_model_challenge_2026/make_kaggle_data.py).
+Every table is a parquet file indexed by `timestamp_utc`, the start of the minute in UTC. The files need only
+pandas and pyarrow to read; the package is needed for the scoring functions. The examples read them with the
+package's `read_parquet`, which is `pandas.read_parquet` made safe on Python 3.13, where reading a local file
+the plain way can hang as the interpreter exits.
+
+| File | Content |
+|---|---|
+| `train_T03_T07.parquet`, `train_T11_T14.parquet`, `train_T07_T04.parquet` | One row per minute of 2026-01-01 to 2026-04-30 for the pair: `minute_df_for_period` for both turbines with the toggle tag, renamed by `pair_minute_df`. The T03 → T07 table also has the two measured LOS columns to predict, `zxtm_126m_left_los_ms` and `zxtm_126m_right_los_ms`. |
+| `train_T07_T08.parquet` | The same with T07's columns only, because T08 has no 1 Hz data in the datapack. |
+| `train_T07_T08_10min.parquet` | `training_truth_10min` for T07 → T08: T08's 10-minute SCADA power beside 10-minute means of T07's values, with 10-minute means of `ti` and `upstream_yaw_misalignment_deg` added. |
+| `train_zxtm_minute_means.parquet` | The ZXTM minute means at every range, height and side, in columns named `<range>\|<height>\|<side>`: the two to predict are `126.0\|59.0\|Left` and `126.0\|59.0\|Right`. `zxtm.read_zxtm_minute_means` reads it with (range, height, side) columns. |
+| `test.parquet` | `scoring_minute_df` with `lead` and `trail` of an hour: the upstream turbine's minute values for every scoring period and the hour either side. The rows with `in_period` are the submission's rows, in the template's order. |
+| `sample_submission.csv` | A valid submission: [the copy of the upstream turbine](#the-simplest-submission-copy-the-upstream-turbine). |
+
+The training tables have the downstream turbine's columns (`downstream_power_kW` is the value to predict) and the
+toggle columns; `test.parquet` has neither. To score a model on a training table as the challenge is scored, build
+the truth from the table, which reads no other data:
+
+```python
+from pathlib import Path
+
+import pandas as pd
+from hot_open.parquet_io import read_parquet
+from hot_open.wake_model_challenge.scoring import PAIRS_BY_NAME, VALUE_COLS, score_training
+from hot_open.wake_model_challenge.truth import training_truth_from_minutes
+from hot_open.wake_model_challenge.zxtm import read_zxtm_minute_means
+
+train = read_parquet("train_T03_T07.parquet")
+truth = training_truth_from_minutes(
+    PAIRS_BY_NAME["T03->T07"],
+    minute_df=train,
+    # T03 -> T07 only; without it the ZXTM is read from the datapack, downloading it if need be
+    los_minutes=read_zxtm_minute_means(Path("train_zxtm_minute_means.parquet")),
+)
+predictions = pd.DataFrame(index=truth.index, columns=list(VALUE_COLS), dtype=float)
+# fill predictions["downstream_power_kW"] and, for T03 -> T07, the two LOS columns from your model
+score_training(predictions, truth=truth)
+```
+
+And to write a submission from `test.parquet`:
+
+```python
+from pathlib import Path
+
+from hot_open.parquet_io import read_parquet
+from hot_open.wake_model_challenge.scoring import submission_template, write_submission
+
+test = read_parquet("test.parquet")
+minutes = test[test["in_period"]]  # same rows, in the same order, as the template
+submission = submission_template()
+submission["downstream_power_kW"] = ...  # your model, from minutes (and test, for lagged inputs)
+# the T03 -> T07 rows also need both LOS speeds, finite and not negative, or the file is refused
+submission["zxtm_126m_left_los_ms"] = ...
+submission["zxtm_126m_right_los_ms"] = ...
+write_submission(submission, Path("submission.csv"))
+```
+
+A training table is one unbroken run of minutes, while `test.parquet` stacks the ten periods, each with its hour
+either side, so lagged and rolling inputs need a group in the test table and none in a training table:
+
+```python
+train["upstream_power_10min_kW"] = train["upstream_power_kW"].rolling(10, center=True, min_periods=5).mean()
+test["upstream_power_10min_kW"] = (
+    test.groupby("period_start")["upstream_power_kW"]
+    .rolling(10, center=True, min_periods=5).mean()
+    .droplevel("period_start")
+)
+```
+
+The timestamps are stored at microsecond resolution. With pandas 2 the package's own tables are at nanosecond
+resolution: the instants are the same and the tables align, but a strict comparison of the two (`Series.equals`,
+`assert_frame_equal`) reports a difference in type.
+
+The 1 Hz data is still there for anything the minute tables do not hold: other tags, other turbines, other
+averaging.
+
 ### Tags that matter
 
 | Tag | Meaning | In scoring inputs |
@@ -478,10 +559,12 @@ score_training(predictions, truth=truth)
 - **Control may differ from the datapack.** The upstream turbine's steering may or may not be on in a scoring
   period, and its calibration may differ from the open data, so a model that only reproduces the datapack's
   toggle-on behaviour may not carry over. A model of how the wake responds to where the upstream turbine's nacelle
-  points should. Downstream turbines do not steer in their pairs' periods.
+  points should. T07 has no steered minutes in the datapack at all, so for the two T07 pairs that response has to
+  come from T03 and T11, or from a wake model. Downstream turbines do not steer in their pairs' periods.
 - **Nacelle anemometers can change.** A turbine's nacelle anemometer is not necessarily stable over time: its
   calibration or the transfer function applied to it can change. The relation between a turbine's nacelle wind
   speed and its power in the scoring periods may differ from the datapack's, so do not rely on it being the same.
+  The scored-minute filter uses the nacelle wind speed as measured, whatever its calibration.
 - **Season.** The datapack fastlog covers January to April; the scoring periods are July to November, and several
   are at night.
 
@@ -525,7 +608,7 @@ uv run python -m scripts.wake_model_challenge_2026.example_submission --fastlog-
 ```
 
 It needs a clone of the repository: run it from the repository root. Add any other packages your own method needs
-with `uv pip install`.
+with `uv add`.
 
 It writes `example_submission/submission.csv` under the output directory (`HOT_OPEN_OUTPUT_DIR`), or the file
 given with `--out`, and takes a few minutes.

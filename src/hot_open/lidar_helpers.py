@@ -18,6 +18,8 @@ from hot_open.sourcing_data import ensure_extracted
 
 logger = logging.getLogger(__name__)
 
+ZX_BAD_VALUES = (9999, 9991, 9989, 9988)  # sentinels in ZX data; 9989 and 9988 are in the ZXTM's PDAC columns
+
 
 def _ensure_public_lidar_extracted(data_dir: Path) -> None:
     """Download and extract the public LiDAR data if ``data_dir`` is its default location; leave any other alone."""
@@ -72,7 +74,7 @@ def load_zx_lidar_10min_data(  # noqa: C901
     if return_df.empty:
         return return_df
     if remove_bad_values:
-        for zx_bad_value in [9999, 9991]:
+        for zx_bad_value in ZX_BAD_VALUES:
             return_df = return_df.replace(zx_bad_value, np.nan)
     return return_df[(return_df.index >= start_dt) & (return_df.index < end_dt_excl)]
 
@@ -243,7 +245,7 @@ def load_zx_lidar_fl_data(  # noqa: C901, PLR0912, PLR0913, PLR0915
     return_df = return_df[~return_df.index.duplicated(keep="last")].sort_index()
     if remove_bad_values:
         # replace bad values with NaN
-        for zx_bad_value in [9999, 9991]:
+        for zx_bad_value in ZX_BAD_VALUES:
             return_df = return_df.replace(zx_bad_value, np.nan)
         # replace bad Met Pressure values with NaN
         bad_pressure = (return_df["Met Pressure (mbar)"] < MIN_PRESSURE_MBAR) | (

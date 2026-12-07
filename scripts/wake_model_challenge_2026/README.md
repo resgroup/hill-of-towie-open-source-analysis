@@ -129,6 +129,8 @@ want it. The files are whole UTC days: every day that a period, or the hour eith
   [pre-built tables](#pre-built-minute-tables). Their `Wind Yaw Misalignment` columns (for example
   `FD Wind Yaw Misalignment (deg) at 208m`) have the opposite sign to the [yaw misalignment](#tags-that-matter) used
   here. In the training data T07 hardly misaligns, so the two only track each other once T07 is clearly off the wind.
+  Each row is indexed by the start of its 10 minutes. Use `remove_bad_values=True` (0.5.3 or later): the PDAC columns
+  hold the sentinels 9988 and 9989 where they have no value.
 - **The ZX300 ground LiDAR (unit 2428) for the T11 → T14 periods**, 10-minute files. It stands about 280 m north
   of T11 and measures wind speed and direction at eleven heights from 17 m to 263 m, so it gives shear and veer.
   The 58 m columns are at hub height. Each row is indexed by the start of its 10 minutes.
@@ -218,7 +220,9 @@ logging.basicConfig(level=logging.INFO)
   those months. T07 → T08 has 10-minute data only.
 - **A warning at the end of the datapack.** A load that runs to 2026-04-30 logs
   `has no fastlog file for ... (2026-05-01)`. The loader looks ten minutes past the end of each load, and there is
-  no data after April. Nothing is lost.
+  no data after April. Nothing is lost. `load_zxtm_minute_df` does the same, and so does `training_truth` for
+  T03 → T07 without `los_minutes`: `... fastlog files not found in .../timeseries/5060, e.g.
+  Wind_ZTM5060@Y2026_M05_D01.parquet`. Those are ZXTM files, and nothing is lost either.
 - **The 10-minute SCADA loaders** (`load_hot_10min_data`) index each row by the start of its 10 minutes, whichever
   convention the raw file uses.
 
@@ -345,8 +349,9 @@ test["upstream_power_10min_kW"] = (
 
 The timestamps are stored at microsecond resolution. With pandas 2 the package's own tables are at nanosecond
 resolution: the instants are the same and the tables align, but a strict comparison of the two (`Series.equals`,
-`assert_frame_equal`, or comparing `asi8` values) reports a difference. With pandas 3 both are at microsecond
-resolution.
+`assert_frame_equal`, or comparing `asi8` values) reports a difference. With pandas 3 the challenge's minute
+tables are at microsecond resolution too, but the LiDAR loaders (`load_zx_lidar_10min_data`) still give nanoseconds:
+use `as_unit("us")` before comparing or intersecting their index with a pre-built table's.
 
 The 1 Hz data is still there for anything the minute tables do not hold: other tags, other turbines, other
 averaging.
@@ -680,7 +685,8 @@ strong entry. Per minute it takes the free stream from the upstream turbine (nac
 factor `k`, consensus wind direction, and a turbulence intensity from the 1 Hz wind speed), gives the upstream
 turbine its measured yaw misalignment and reads off the downstream turbine's power. For T03 → T07 it samples the
 modelled flow at the two ZXTM beam positions, assuming T07 faces T03's wind direction. Wake parameters are FLORIS
-defaults.
+defaults. A missing free-stream input is filled from the neighbouring minutes and a missing yaw misalignment is taken
+as zero; the log says how many minutes of each it filled.
 
 ```commandline
 uv sync --group wake-model-challenge

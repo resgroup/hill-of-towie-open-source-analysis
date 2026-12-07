@@ -172,6 +172,7 @@ def baseline_training_scores(
             )
         truth = training_truth_from_minutes(pair, minute_df=minutes, los_minutes=los_minutes)
         scored = scored_minutes(truth)["power"]
+        logger.info("%s: FLORIS example on %d scored minutes", name, int(scored.sum()))
         baselines = {
             COPY_UPSTREAM: copy_upstream_predictions(minutes),
             FLORIS_EXAMPLE: floris_predictions(
@@ -221,6 +222,7 @@ def baseline_training_scores_10min(
             truth = training_truth_10min(pair, start_dt=start_dt, end_dt_excl=end_dt_excl, minute_df=minutes)
         blocks = truth.index[truth[UPSTREAM_SCORED_MINUTES_COL] >= MIN_UPSTREAM_SCORED_MINUTES_PER_10MIN]
         in_blocks = pd.Series(minutes.index.floor("10min").isin(blocks), index=minutes.index)
+        logger.info("%s: FLORIS example on %d minutes of %d blocks", name, int(in_blocks.sum()), len(blocks))
         floris = floris_predictions(minutes, pair, scored=in_blocks, fmodel=fmodel, turbine_names=turbine_names)
         baselines = {
             COPY_UPSTREAM: truth[[UPSTREAM_POWER_COL]].rename(columns={UPSTREAM_POWER_COL: DOWNSTREAM_POWER_COL}),

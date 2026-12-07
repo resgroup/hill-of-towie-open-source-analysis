@@ -219,7 +219,9 @@ The challenge's Kaggle page has the minute tables already built, so you can star
 1 Hz data. They hold exactly the values the functions above return, with a `pair` column added, and are written by
 [`make_kaggle_data.py`](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/scripts/wake_model_challenge_2026/make_kaggle_data.py).
 Every table is a parquet file indexed by `timestamp_utc`, the start of the minute in UTC. The files need only
-pandas and pyarrow to read; the package is needed for the scoring functions.
+pandas and pyarrow to read; the package is needed for the scoring functions. The examples read them with the
+package's `read_parquet`, which is `pandas.read_parquet` made safe on Python 3.13, where reading a local file
+the plain way can hang as the interpreter exits.
 
 | File | Content |
 |---|---|
@@ -238,11 +240,12 @@ the truth from the table, which reads no other data:
 from pathlib import Path
 
 import pandas as pd
+from hot_open.parquet_io import read_parquet
 from hot_open.wake_model_challenge.scoring import PAIRS_BY_NAME, VALUE_COLS, score_training
 from hot_open.wake_model_challenge.truth import training_truth_from_minutes
 from hot_open.wake_model_challenge.zxtm import read_zxtm_minute_means
 
-train = pd.read_parquet("train_T03_T07.parquet")
+train = read_parquet("train_T03_T07.parquet")
 truth = training_truth_from_minutes(
     PAIRS_BY_NAME["T03->T07"],
     minute_df=train,
@@ -259,13 +262,16 @@ And to write a submission from `test.parquet`:
 ```python
 from pathlib import Path
 
-import pandas as pd
+from hot_open.parquet_io import read_parquet
 from hot_open.wake_model_challenge.scoring import submission_template, write_submission
 
-test = pd.read_parquet("test.parquet")
+test = read_parquet("test.parquet")
 minutes = test[test["in_period"]]  # same rows, in the same order, as the template
 submission = submission_template()
 submission["downstream_power_kW"] = ...  # your model, from minutes (and test, for lagged inputs)
+# the T03 -> T07 rows also need both LOS speeds, finite and not negative, or the file is refused
+submission["zxtm_126m_left_los_ms"] = ...
+submission["zxtm_126m_right_los_ms"] = ...
 write_submission(submission, Path("submission.csv"))
 ```
 

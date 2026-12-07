@@ -60,6 +60,10 @@ from hot_open.wake_model_challenge.truth import MINUTES_PER_TEN_MINUTES, trainin
 from hot_open.wake_model_challenge.zxtm import (
     HUB_HEIGHT_M,
     LOS_RANGE_M,
+    PROBE_RANGES_M,
+    SEGMENT_HEIGHTS_M,
+    SEGMENT_LEVELS,
+    SIDES,
     NoZxtmDataError,
     load_zxtm_minute_df,
 )
@@ -121,7 +125,7 @@ def zxtm_minute_means_for_period(
     """Return ``load_zxtm_minute_df`` from ``start`` to ``end_excl``, loaded a month at a time.
 
     ``lidar_dir`` defaults to ``lidar_data`` in the configured data directory. Months without ZXTM data are left
-    out, so the result can have fewer minutes than the period.
+    out, so the result can have fewer minutes than the period, or none.
     """
     edges = [start, *pd.date_range(start, end_excl, freq="MS", inclusive="neither"), end_excl]
     parts = []
@@ -131,6 +135,9 @@ def zxtm_minute_means_for_period(
             parts.append(load_zxtm_minute_df(start_dt=block_start, end_dt_excl=block_end_excl, lidar_dir=lidar_dir))
         except NoZxtmDataError:
             logger.warning("no ZXTM data from %s to %s", block_start, block_end_excl)
+    if not parts:
+        columns = pd.MultiIndex.from_product([PROBE_RANGES_M, SEGMENT_HEIGHTS_M, SIDES], names=SEGMENT_LEVELS)
+        return pd.DataFrame(columns=columns, index=pd.DatetimeIndex([], tz="UTC"), dtype=float)
     return pd.concat(parts)
 
 

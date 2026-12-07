@@ -18,7 +18,8 @@ from hot_open.wake_model_challenge.scoring import (
     submission_template,
 )
 from hot_open.wake_model_challenge.truth import training_truth_from_minutes
-from hot_open.wake_model_challenge.zxtm import HUB_HEIGHT_M, LOS_RANGE_M, SEGMENT_LEVELS
+from hot_open.wake_model_challenge.zxtm import HUB_HEIGHT_M, LOS_RANGE_M, SEGMENT_LEVELS, NoZxtmDataError
+from scripts.wake_model_challenge_2026 import make_kaggle_data
 from scripts.wake_model_challenge_2026.make_kaggle_data import (
     SAMPLE_SUBMISSION_FILE,
     TEST_FILE,
@@ -27,6 +28,7 @@ from scripts.wake_model_challenge_2026.make_kaggle_data import (
     train_minute_df,
     write_table,
     write_test_files,
+    zxtm_minute_means_for_period,
 )
 from tests.synthetic_fastlog import PAD, one_hz_fl_df
 
@@ -144,3 +146,24 @@ def test_test_files_hold_the_submission_rows_and_a_valid_sample_submission(
     assert len(test) == len(template) + 2 * n_periods * int(TEST_MARGIN / pd.Timedelta(minutes=1))
     sample = read_submission(tmp_path / SAMPLE_SUBMISSION_FILE)
     assert sample[DOWNSTREAM_POWER_COL].eq(800.0).all()
+
+
+def test_a_period_without_zxtm_data_gives_empty_minute_means_and_empty_los_columns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The power tables must still be built for a period the ZXTM did not measure in."""
+
+    def no_data(**_: object) -> pd.DataFrame:
+        raise NoZxtmDataError
+
+    monkeypatch.setattr(make_kaggle_data, "load_zxtm_minute_df", no_data)
+    monkeypatch.setattr(minute_data, "load_period_fl_df", _fake_load)
+
+    los = zxtm_minute_means_for_period(start=START, end_excl=END_EXCL)
+    train = train_minute_df(
+        PAIRS_BY_NAME["T03->T07"], start=START, end_excl=END_EXCL, fastlog_dirs=[tmp_path], los_minutes=los
+    )
+
+    assert los.empty
+    assert len(train) == N_MINUTES
+    assert train[[LEFT_LOS_COL, RIGHT_LOS_COL]].isna().all(axis=None)

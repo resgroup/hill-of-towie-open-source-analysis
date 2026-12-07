@@ -592,8 +592,9 @@ score_training(predictions, truth=truth)
   score_training_10min(predictions_10min, truth_10min=truth_10min)
   ```
 
-  A block where only some minutes have a prediction is averaged over those minutes without a warning; only a block
-  with none is an error.
+  `resample("10min").mean()` averages a block over the minutes that have a prediction, without a warning.
+  `score_training_10min` needs a finite value for every block it scores and ignores the others, so only a scored
+  block with no predicted minute at all is an error.
 - The period can be months long.
 - The truth has no toggle column. To score toggle-on and toggle-off minutes separately, load the minute table
   once with the toggle tag and build the truth from it with `training_truth_from_minutes`, which does not read the

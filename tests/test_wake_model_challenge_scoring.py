@@ -48,7 +48,7 @@ from hot_open.wake_model_challenge.scoring import (
     write_submission_template,
 )
 
-N_MINUTES = 3090
+N_MINUTES = 2910
 LIDAR_PAIR = "T03->T07"
 BST = timezone(timedelta(hours=1))
 NEPAL = timezone(timedelta(hours=5, minutes=45))
@@ -107,7 +107,7 @@ def test_pairs_cover_three_upstream_turbines_and_four_downstream_turbines() -> N
 
 
 def test_template_timestamps_are_every_minute_start_of_every_period_end_exclusive() -> None:
-    """3,090 minute starts in time order; each period starts on its start and stops a minute before its end."""
+    """2,910 minute starts in time order; each period starts on its start and stops a minute before its end."""
     timestamps = submission_timestamps()
     pairs = submission_pairs()
 
@@ -121,7 +121,7 @@ def test_template_timestamps_are_every_minute_start_of_every_period_end_exclusiv
         assert end_excl not in timestamps
         assert end_excl - pd.Timedelta(minutes=1) in timestamps
         assert (pairs[(pairs.index >= start) & (pairs.index < end_excl)] == name).all()
-    assert pairs.value_counts().to_dict() == {"T11->T14": 1140, "T03->T07": 1020, "T07->T04": 690, "T07->T08": 240}
+    assert pairs.value_counts().to_dict() == {"T11->T14": 960, "T03->T07": 1020, "T07->T04": 690, "T07->T08": 240}
 
 
 def test_committed_template_matches_submission_timestamps(tmp_path: Path) -> None:
@@ -132,8 +132,8 @@ def test_committed_template_matches_submission_timestamps(tmp_path: Path) -> Non
     assert TEMPLATE_PATH.read_bytes() == regenerated.read_bytes()
     template = pd.read_csv(TEMPLATE_PATH)
     assert list(template.columns) == list(SUBMISSION_COLS)
-    assert template.loc[0, TIMESTAMP_COL] == "2026-07-18T21:00:00Z"
-    assert template.loc[0, PAIR_COL] == "T07->T04"
+    assert template.loc[0, TIMESTAMP_COL] == "2026-06-11T02:00:00Z"
+    assert template.loc[0, PAIR_COL] == "T11->T14"
     assert template[list(VALUE_COLS)].isna().all().all()
     assert submission_template().shape == (N_MINUTES, 4)
 
@@ -323,7 +323,7 @@ def test_perfect_submission_scores_zero() -> None:
         "power_rmse_T03": 0.0,
         "power_minutes_T03": 1020,
         "power_rmse_T11": 0.0,
-        "power_minutes_T11": 1140,
+        "power_minutes_T11": 960,
         "power_rmse_T07": 0.0,
         "power_minutes_T07": 930,
         "lr_rmse_pct_points": 0.0,
@@ -629,7 +629,7 @@ def test_score_needs_truth_for_every_submission_minute() -> None:
 def test_score_needs_truth_and_submission_pairs_to_agree() -> None:
     """A truth built for different periods is an organiser error."""
     truth = _truth()
-    truth.loc[truth.index[0], PAIR_COL] = "T11->T14"
+    truth.loc[truth.index[0], PAIR_COL] = "T03->T07"
     with pytest.raises(ValueError, match="pairs differ"):
         score_submission(validate_submission(_perfect_submission()), truth=truth)
 

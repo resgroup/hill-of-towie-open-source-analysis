@@ -34,8 +34,8 @@ upstream turbine and the FLORIS example) inside your own submission, as a featur
 | | | | 2026-09-04 03:00 – 07:00 | 240 |
 | | | | 2026-10-04 00:00 – 04:00 | 240 |
 | | | | 2026-11-14 13:00 – 19:30 | 390 |
-| T11 → T14 | 238° from T14 | 404 m, 4.9 D | 2026-07-30 23:30 – 2026-07-31 07:00 | 450 |
-| | | | 2026-09-10 19:00 – 2026-09-11 02:30 | 450 |
+| T11 → T14 | 238° from T14 | 404 m, 4.9 D | 2026-06-11 02:00 – 06:30 | 270 |
+| | | | 2026-07-30 23:30 – 2026-07-31 07:00 | 450 |
 | | | | 2026-10-16 04:30 – 08:30 | 240 |
 | T07 → T08 | 276° from T08 | 501 m, 6.1 D | 2026-10-10 20:00 – 2026-10-11 00:00 | 240 |
 | T07 → T04 | 327° from T04 | 419 m, 5.1 D | 2026-07-18 21:00 – 2026-07-19 00:00 | 180 |
@@ -44,7 +44,7 @@ upstream turbine and the FLORIS example) inside your own submission, as a featur
 "209° from T07" means T03 is on a bearing of 209° from T07, so T07 sits in the centre of T03's
 wake when the wind blows from 209°. These bearings are from the turbine positions only; the direction signals
 can sit a few degrees away from them (see [Things to know about the data](#things-to-know-about-the-data)). D is
-the rotor diameter. That is 3,090 minutes in all, 1,020 of them in the
+the rotor diameter. That is 2,910 minutes in all, 1,020 of them in the
 T03 → T07 pair.
 
 ## Setup
@@ -150,8 +150,8 @@ zxtm_minutes = load_zxtm_minute_df(
 zx300 = load_zx_lidar_10min_data(
     data_dir=lidar_dir,
     lidar_unit_id="2428",
-    start_dt=pd.Timestamp("2026-09-10 18:00", tz="UTC"),
-    end_dt_excl=pd.Timestamp("2026-09-11 03:30", tz="UTC"),
+    start_dt=pd.Timestamp("2026-06-11 01:00", tz="UTC"),
+    end_dt_excl=pd.Timestamp("2026-06-11 07:30", tz="UTC"),
     remove_bad_values=True,
 )
 ```
@@ -466,7 +466,7 @@ its FLORIS input files in [`floris_inputs/`](https://github.com/resgroup/hill-of
 ## What to submit
 
 One CSV with the same rows as [`submission_template.csv`](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/src/hot_open/wake_model_challenge/submission_template.csv): one row per
-minute of every period, 3,090 rows.
+minute of every period, 2,910 rows.
 
 | Column | Content |
 |---|---|

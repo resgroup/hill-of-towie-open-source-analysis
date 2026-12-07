@@ -169,7 +169,7 @@ def test_lidar_test_tables_cover_the_periods_each_lidar_is_released_for(
     assert zxtm[(LOS_RANGE_M, HUB_HEIGHT_M, "Left")].eq(7.0).all()
     zx300 = read_parquet(tmp_path / TEST_ZX300_FILE)
     assert list(zx300.columns) == ["Horizontal Wind Speed (m/s) at 58m"]
-    t11_blocks = test.index[upstream == "T11"].floor("10min").unique()
+    t11_blocks = pd.DatetimeIndex(test.index[upstream == "T11"]).floor("10min").unique()
     assert (zx300.index == t11_blocks).all()
 
 

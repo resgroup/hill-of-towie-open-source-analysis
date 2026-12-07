@@ -822,7 +822,7 @@ def _truth_10min() -> pd.DataFrame:
     return pd.DataFrame(
         {
             PAIR_COL: "T07->T08",
-            UPSTREAM_POWER_COL: [1000.0, 1000.0, 1000.0, 1000.0],
+            UPSTREAM_POWER_COL: [1000.0, 120.0, 1000.0, 1000.0],
             UPSTREAM_SCORED_MINUTES_COL: [10, 8, 7, 10],
             DOWNSTREAM_POWER_COL: [600.0, 500.0, 500.0, 0.0],
         },
@@ -831,7 +831,10 @@ def _truth_10min() -> pd.DataFrame:
 
 
 def test_score_training_10min_scores_blocks_with_enough_upstream_scored_minutes_and_downstream_power() -> None:
-    """Only the first two blocks count: the third has 7 scored minutes and in the fourth T08 makes nothing."""
+    """Only the first two blocks count: the third has 7 scored minutes and in the fourth T08 makes nothing.
+
+    The second counts although its mean upstream power is under the minute threshold: 8 of its minutes passed it.
+    """
     truth = _truth_10min()
     predictions = pd.DataFrame({DOWNSTREAM_POWER_COL: [900.0, 2500.0, np.nan, np.nan]}, index=truth.index)
 
@@ -854,5 +857,7 @@ def test_score_training_10min_refuses_a_missing_prediction_on_a_scored_block() -
 
     with pytest.raises(ValueError, match="1 scored blocks"):
         score_training_10min(predictions, truth_10min=truth)
+    with pytest.raises(ValueError, match="truth_10min have duplicated timestamps"):
+        score_training_10min(predictions, truth_10min=pd.concat([truth, truth.iloc[:1]]))
     with pytest.raises(ValueError, match="no scored blocks"):
         score_training_10min(predictions, truth_10min=truth.assign(**{UPSTREAM_SCORED_MINUTES_COL: 0}))

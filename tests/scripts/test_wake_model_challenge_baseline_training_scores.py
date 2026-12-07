@@ -77,8 +77,8 @@ def test_baselines_score_the_same_from_the_kaggle_files(tmp_path: Path, monkeypa
     los.columns = los.columns.set_names(SEGMENT_LEVELS)
     monkeypatch.setattr(minute_data, "load_period_fl_df", lambda *_, **__: fl_df)
     monkeypatch.setattr(truth_module, "load_zxtm_minute_df", lambda **_: los)
-    kwargs = {"metadata_df": METADATA, "start_dt": START, "end_dt_excl": END_EXCL, "pair_names": ("T03->T07",)}
-    expected = baseline_training_scores(**kwargs)
+    names = ("T03->T07",)
+    expected = baseline_training_scores(metadata_df=METADATA, start_dt=START, end_dt_excl=END_EXCL, pair_names=names)
     pair = PAIRS_BY_NAME["T03->T07"]
     write_table(
         train_minute_df(pair, start_dt=START, end_dt_excl=END_EXCL, los_minutes=los), tmp_path / train_file(pair)
@@ -92,7 +92,9 @@ def test_baselines_score_the_same_from_the_kaggle_files(tmp_path: Path, monkeypa
     monkeypatch.setattr(minute_data, "load_period_fl_df", no_fastlog)
     monkeypatch.setattr(truth_module, "load_zxtm_minute_df", no_fastlog)
 
-    scores = baseline_training_scores(**kwargs, kaggle_dir=tmp_path)
+    scores = baseline_training_scores(
+        metadata_df=METADATA, start_dt=START, end_dt_excl=END_EXCL, pair_names=names, kaggle_dir=tmp_path
+    )
 
     pd.testing.assert_frame_equal(scores, expected)
 

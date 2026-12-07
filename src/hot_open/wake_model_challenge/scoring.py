@@ -438,20 +438,25 @@ def score_training_10min(
     +/- ``MAX_ABS_POWER_ERROR``, on 10-minute means. It is not the challenge's power term: that is per minute and
     needs the downstream turbine's normal-operation flag, which 10-minute data does not give. The result has
     ``power_rmse_10min_<upstream>`` and ``power_blocks_10min_<upstream>``. ``ValueError`` is raised for more than
-    one pair, a missing or non-finite prediction on a scored block, or no scored block.
+    one pair, duplicated timestamps, a missing or non-finite prediction on a scored block, or no scored block.
     """
     if DOWNSTREAM_POWER_COL not in predictions.columns:
         msg = f"predictions are missing the {DOWNSTREAM_POWER_COL} column"
         raise ValueError(msg)
     truth = _utc_index(truth_10min)
+    predictions = _utc_index(predictions)
+    for name, frame in (("predictions", predictions), ("truth_10min", truth)):
+        if frame.index.has_duplicates:
+            msg = f"{name} have duplicated timestamps, e.g. {frame.index[frame.index.duplicated()][0]}"
+            raise ValueError(msg)
     pair_names = truth[PAIR_COL].unique().tolist()
     if len(pair_names) != 1:
         msg = f"truth_10min must hold one pair, got {pair_names}"
         raise ValueError(msg)
-    predicted = pd.to_numeric(_utc_index(predictions)[DOWNSTREAM_POWER_COL], errors="coerce").reindex(truth.index)
+    predicted = pd.to_numeric(predictions[DOWNSTREAM_POWER_COL], errors="coerce").reindex(truth.index)
     scored = (
         truth[UPSTREAM_SCORED_MINUTES_COL].ge(min_scored_minutes)
-        & truth[UPSTREAM_POWER_COL].gt(MIN_UPSTREAM_POWER_KW)
+        & truth[UPSTREAM_POWER_COL].gt(0)
         & truth[DOWNSTREAM_POWER_COL].gt(0)
     )
     if not scored.any():

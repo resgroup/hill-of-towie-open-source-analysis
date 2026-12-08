@@ -245,9 +245,9 @@ def validate_submission(submission: pd.DataFrame) -> pd.DataFrame:
     return pd.concat([pairs, values], axis=1)
 
 
-def read_submission(path: Path) -> pd.DataFrame:
+def read_submission(path: str | Path) -> pd.DataFrame:
     """Read and validate a submission CSV; see ``validate_submission``."""
-    return validate_submission(pd.read_csv(path, dtype={TIMESTAMP_COL: str, PAIR_COL: str}))
+    return validate_submission(pd.read_csv(Path(path), dtype={TIMESTAMP_COL: str, PAIR_COL: str}))
 
 
 def _utc_index(df: pd.DataFrame) -> pd.DataFrame:
@@ -258,7 +258,7 @@ def _utc_index(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def write_submission(submission: pd.DataFrame, path: Path) -> None:
+def write_submission(submission: pd.DataFrame, path: str | Path) -> None:
     """Validate ``submission`` and write it to ``path`` as a submission CSV.
 
     ``submission`` is indexed by minute start (UTC; a naive index is taken to be UTC) with the pair and value
@@ -268,6 +268,7 @@ def write_submission(submission: pd.DataFrame, path: Path) -> None:
     out = _utc_index(submission)
     out.index = pd.DatetimeIndex(out.index).strftime(TIMESTAMP_FORMAT).rename(TIMESTAMP_COL)
     validate_submission(out.reset_index())
+    path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     out.to_csv(path, lineterminator="\n")
 

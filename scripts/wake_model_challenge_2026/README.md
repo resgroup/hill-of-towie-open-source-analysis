@@ -129,11 +129,16 @@ want it. The files are whole UTC days: every day that a period, or the hour eith
   [pre-built tables](#pre-built-minute-tables). Their `Wind Yaw Misalignment` columns (for example
   `FD Wind Yaw Misalignment (deg) at 208m`) have the opposite sign to the [yaw misalignment](#tags-that-matter) used
   here. In the training data T07 hardly misaligns, so the two only track each other once T07 is clearly off the wind.
-  Each row is indexed by the start of its 10 minutes. Use `remove_bad_values=True` (0.5.3 or later): the PDAC columns
-  hold the sentinels 9988 and 9989 where they have no value.
+  Each row is indexed by the start of its 10 minutes. Use `remove_bad_values=True` (0.5.3 or later): values from 9987
+  to 9999 are ZX's sentinels for bad data (the datapack's data dictionary lists them), and the loaders empty them.
+  In the ZXTM's 10-minute files the PDAC columns hold 9988 and 9989, and other columns 9991 and 9999.
+  These files are the ZXTM's own 10-minute averages. The [ZXTM minute means](#pre-built-minute-tables) are built
+  by the package from its high-resolution files, and are what the T03 → T07 LOS columns are scored on.
 - **The ZX300 ground LiDAR (unit 2428) for the T11 → T14 periods**, 10-minute files. It stands about 280 m north
   of T11 and measures wind speed and direction at eleven heights from 17 m to 263 m, so it gives shear and veer.
-  The 58 m columns are at hub height. Each row is indexed by the start of its 10 minutes.
+  The 58 m columns are at hub height. Each row is indexed by the start of its 10 minutes. Besides the numeric
+  columns, `load_zx_lidar_10min_data` returns four text columns (`Time and Date`, `Info. Flags`, `Status Flags`,
+  `GPS`) that the pre-built table leaves out.
 
 There is no ZXTM data for the T03 → T07 periods, where it is what you predict, and no LiDAR data for T03.
 
@@ -218,11 +223,14 @@ logging.basicConfig(level=logging.INFO)
 - **How much there is.** In January to April there are roughly 5,000 minutes that pass the scored-minute filter
   for T03 → T07, 10,000 for T11 → T14 and under 2,000 for T07 → T04, which has little wind from its window in
   those months. T07 → T08 has 10-minute data only.
-- **A warning at the end of the datapack.** A load that runs to 2026-04-30 logs
+- **A warning at the end of the datapack.** A load with `end_dt_excl` of 2026-05-01 logs
   `has no fastlog file for ... (2026-05-01)`. The loader looks ten minutes past the end of each load, and there is
   no data after April. Nothing is lost. `load_zxtm_minute_df` does the same, and so does `training_truth` for
   T03 → T07 without `los_minutes`: `... fastlog files not found in .../timeseries/5060, e.g.
-  Wind_ZTM5060@Y2026_M05_D01.parquet`. Those are ZXTM files, and nothing is lost either.
+  Wind_ZTM5060@Y2026_M05_D01.parquet`. Those are ZXTM files, and nothing is lost either. The same message, with a
+  count such as `80 of 86 fastlog files not found`, comes from a `load_zxtm_minute_df` call on the scoring-day
+  inputs that spans days without a scoring period: those inputs hold only the periods' days. Load each period
+  on its own to avoid it.
 - **The 10-minute SCADA loaders** (`load_hot_10min_data`) index each row by the start of its 10 minutes, whichever
   convention the raw file uses.
 
@@ -247,7 +255,8 @@ minutes = pair_minute_df(minutes, pair=PAIRS_BY_NAME["T03->T07"])
 `upstream_yaw_misalignment_deg`, …), the names the scoring-day minute table and the truth use, so the features
 you train on have the same columns as the ones you will compute for the scoring days. The free-stream columns
 `ws_raw`, `wd` and `ti` are the same in both. `pair_minute_df` also adds `upstream_scored`, as in the scoring-day
-table: whether the minute passes the upstream turbine's part of the scored-minute filter. A training table also
+table: whether the minute passes the upstream turbine's part of the scored-minute filter (direction in the
+pair's window, nacelle wind speed in [6, 12) m/s, normal operation and power above 150 kW). A training table also
 has the downstream turbine's columns and, if you asked for the toggle tag, the toggle columns; the scoring-day
 table has neither, so leave them out of your features.
 
@@ -286,7 +295,7 @@ the plain way can hang as the interpreter exits.
 | `train_T07_T08.parquet` | The same with T07's columns only, because T08 has no 1 Hz data in the datapack. |
 | `train_T07_T08_10min.parquet` | `training_truth_10min` for T07 → T08: T08's 10-minute SCADA power beside 10-minute means of T07's values, with 10-minute means of `ti` and `upstream_yaw_misalignment_deg` added. `upstream_scored_minutes` counts the minutes of the block that pass T07's part of the scored-minute filter. |
 | `train_zxtm_minute_means.parquet` | The ZXTM minute means at every range, height and side, in columns named `<range>\|<height>\|<side>`: the two to predict are `126.0\|59.0\|Left` and `126.0\|59.0\|Right`. `zxtm.read_zxtm_minute_means` reads it with (range, height, side) tuple columns, as `load_zxtm_minute_df` gives them; `read_parquet` keeps the flat names. |
-| `test.parquet` | `scoring_minute_df` with `lead` and `trail` of an hour: the upstream turbine's minute values for every scoring period and the hour either side. The rows with `in_period` are the submission's rows, in the template's order. |
+| `test.parquet` | `scoring_minute_df` with `lead` and `trail` of an hour: the upstream turbine's minute values for every scoring period and the hour either side, 4,110 rows. The 2,910 rows with `in_period` are the submission's rows, in the template's order. |
 | `train_zx300_10min.parquet` | The ZX300 ground LiDAR's 10-minute rows for 2026-01-01 to 2026-04-30: wind speed and direction at each height and its met station, numeric columns only, bad values empty. Indexed by the start of the 10 minutes; a block the ZX300 did not measure has no row. A minute belongs to the block that starts at the minute floored to 10 minutes. |
 | `test_zxtm_minute_means.parquet` | The ZXTM minute means, in the training file's format, for the T07 → T08 and T07 → T04 periods and the hour either side. T07 is the upstream turbine there, so they describe its inflow. |
 | `test_zx300_10min.parquet` | The ZX300 rows, in the training file's format, for the T11 → T14 periods and the hour either side. |
@@ -350,8 +359,10 @@ test["upstream_power_10min_kW"] = (
 The timestamps are stored at microsecond resolution. With pandas 2 the package's own tables are at nanosecond
 resolution: the instants are the same and the tables align, but a strict comparison of the two (`Series.equals`,
 `assert_frame_equal`, or comparing `asi8` values) reports a difference. With pandas 3 the challenge's minute
-tables are at microsecond resolution too, but the LiDAR loaders (`load_zx_lidar_10min_data`) still give nanoseconds:
-use `as_unit("us")` before comparing or intersecting their index with a pre-built table's.
+tables are at microsecond resolution too, but the LiDAR loaders (`load_zx_lidar_10min_data` and
+`load_zxtm_minute_df`) still give nanoseconds: use `as_unit("us")` before comparing or intersecting their index
+with a pre-built table's. `uv add hot-open` in a new project gives pandas 3, while the repository's own
+environment, which the worked examples run in, has pandas 2.
 
 The 1 Hz data is still there for anything the minute tables do not hold: other tags, other turbines, other
 averaging.
@@ -407,8 +418,10 @@ assumes T07 faces T03's wind direction. Geometry, as confirmed by ZX Lidars and 
   right are as seen from the nacelle looking upwind. The values to predict are at **range 126 m, segment height
   59.0 m** (hub height): datapack columns `Left LOS Speed (m/s) at Rotor Segment Height 59.0m` and the `Right`
   equivalent, in rows with `Range (m)` equal to 126. The beams there are about 33 m either side of the axis.
-  The scan circle at 126 m does not reach down to the lowest segment height, 26.2 m, so that column is always
-  empty at this range.
+  The scan circle at 126 m does not reach down to the lowest segment height, 26.2 m, so that column is empty at
+  this range (78 minutes have a value in January to April). At the shorter ranges the circle is smaller, and
+  these segment heights are empty in almost every minute: 26.2, 42.6 and 91.8 m at 48 m and 64 m; 26.2 and
+  91.8 m at 85 m.
   (The data dictionary calls the range the distance "along the beam axis"; it means this cone axis.)
 - When the wind direction is greater than the bearing to T03 (wind from further west), T03's wake passes T07 on
   the Left beam's side, so Left is the slower beam and L−R is negative; with the wind from the other side it is
@@ -578,6 +591,12 @@ predictions = pd.DataFrame(index=truth.index, columns=list(VALUE_COLS), dtype=fl
 score_training(predictions, truth=truth)
 ```
 
+It returns a dict keyed by upstream turbine: `power_rmse_T03` and `power_minutes_T03` for each pair scored, and
+for T03 → T07 also `lr_rmse_pct_points`, `lidar_minutes` and `lidar_blocks`. `overall_score` (also in `scoring`)
+turns terms into the challenge score. It needs all four (T03, T11 and T07 power, and L−R), so on training data
+score each pair on its own and merge the dicts: `overall_score({**terms_t03, **terms_t11, **terms_t04})`, where
+T07's term comes from T07 → T04 alone.
+
 - It needs 1 Hz data from both turbines of the pair, so it works for T03 → T07, T11 → T14 and T07 → T04. T08
   has no 1 Hz power in the datapack. For T07 → T08, `training_truth_10min` gives T08's 10-minute SCADA power beside
   10-minute means of T07's wind direction, wind speed and power, and how many of the ten minutes pass T07's part
@@ -597,9 +616,10 @@ score_training(predictions, truth=truth)
   score_training_10min(predictions_10min, truth_10min=truth_10min)
   ```
 
-  `resample("10min").mean()` averages a block over the minutes that have a prediction, without a warning.
-  `score_training_10min` needs a finite value for every block it scores and ignores the others, so only a scored
-  block with no predicted minute at all is an error.
+  It returns `power_rmse_10min_T07` and `power_blocks_10min_T07`. `resample("10min").mean()` averages a block
+  over the minutes that have a prediction, without a warning. `score_training_10min` needs a finite value for
+  every block it scores and ignores the others, so only a scored block with no predicted minute at all is an
+  error.
 - The period can be months long.
 - The truth has no toggle column. To score toggle-on and toggle-off minutes separately, load the minute table
   once with the toggle tag and build the truth from it with `training_truth_from_minutes`, which does not read the
@@ -699,7 +719,8 @@ with `uv add`.
 It writes `example_submission/submission.csv` under the output directory (`HOT_OPEN_OUTPUT_DIR`), or the file
 given with `--out`, and takes a few minutes.
 
-The factor `k` is fitted so the model matches the upstream turbine's own power. That corrects the nacelle
+The factor `k` is fitted so the model matches the upstream turbine's own power, on the minutes being predicted:
+`example_submission.py` fits it on the scoring periods' upstream minutes. That corrects the nacelle
 anemometer for the upstream turbine, but it does not mean the downstream prediction improves: on the training
 night of 2026-02-20 a fitted `k` made the T07 power error larger than `k` = 1. Check a choice like this with
 `score_training` before relying on it.

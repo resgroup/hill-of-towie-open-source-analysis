@@ -134,6 +134,8 @@ class TestLoadZxLidar10minData:
         df_in.loc[1, "Wind Direction (deg) at 58m"] = 9991
         df_in.loc[2, "Wind Direction (deg) at 58m"] = 9989
         df_in.loc[3, "Wind Direction (deg) at 58m"] = 9988
+        df_in.loc[4, "Wind Direction (deg) at 58m"] = 9987
+        df_in["Reference"] = 9990 + np.arange(len(df_in))
         _write_10min(lidar_dir, ZX300_ID, DAY, df_in)
         kwargs = {
             "data_dir": lidar_dir,
@@ -145,8 +147,9 @@ class TestLoadZxLidar10minData:
         assert raw["Horizontal Wind Speed (m/s) at 58m"].iloc[0] == 9999
         cleaned = load_zx_lidar_10min_data(**kwargs, remove_bad_values=True)  # type: ignore[arg-type]
         assert np.isnan(cleaned["Horizontal Wind Speed (m/s) at 58m"].iloc[0])
-        assert cleaned["Wind Direction (deg) at 58m"].iloc[1:4].isna().all()
-        assert cleaned["Wind Direction (deg) at 58m"].iloc[4:].notna().all()
+        assert cleaned["Wind Direction (deg) at 58m"].iloc[1:5].isna().all()
+        assert cleaned["Wind Direction (deg) at 58m"].iloc[5:].notna().all()
+        assert (cleaned["Reference"] == df_in["Reference"].to_numpy()).all()
         assert cleaned["Horizontal Wind Speed (m/s) at 58m"].iloc[1:].notna().all()
 
     def test_no_files_returns_empty_frame(self, lidar_dir: Path) -> None:

@@ -271,7 +271,7 @@ def load_zx_lidar_fl_data(  # noqa: C901, PLR0912, PLR0913, PLR0915
                 return_df[LIDAR_AIR_DENSITY_COL] > MAX_AIR_DENSITY_KGPM3
             )
             return_df.loc[bad_air_density, LIDAR_AIR_DENSITY_COL] = np.nan
-    if return_df.index.tzinfo is None:  # type: ignore[union-attr]
+    if pd.DatetimeIndex(return_df.index).tz is None:
         # LiDAR data is in UTC
         return_df.index = pd.to_datetime(return_df.index, utc=True)
     return_df = (

@@ -729,6 +729,17 @@ def test_write_submission_writes_a_file_the_scorer_reads(tmp_path: Path) -> None
     assert read_submission(path)[DOWNSTREAM_POWER_COL].eq(500.0).all()
 
 
+def test_write_and_read_submission_take_a_str_path(tmp_path: Path) -> None:
+    """A plain string path works as well as a ``Path``."""
+    submission = submission_template()
+    submission[[DOWNSTREAM_POWER_COL, LEFT_LOS_COL, RIGHT_LOS_COL]] = [500.0, 6.0, 7.0]
+    path = str(tmp_path / "out" / "submission.csv")
+
+    write_submission(submission, path)
+
+    assert read_submission(path)[DOWNSTREAM_POWER_COL].eq(500.0).all()
+
+
 @pytest.mark.parametrize("drop_los", [True, False])
 def test_score_training_scores_power_alone_without_los_predictions(*, drop_los: bool) -> None:
     """A power-only model needs no dummy LOS values: absent or all-empty LOS columns just drop the L-R term."""

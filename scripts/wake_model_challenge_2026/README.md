@@ -129,8 +129,9 @@ want it. The files are whole UTC days: every day that a period, or the hour eith
   [pre-built tables](#pre-built-minute-tables). Their `Wind Yaw Misalignment` columns (for example
   `FD Wind Yaw Misalignment (deg) at 208m`) have the opposite sign to the [yaw misalignment](#tags-that-matter) used
   here. In the training data T07 hardly misaligns, so the two only track each other once T07 is clearly off the wind.
-  Each row is indexed by the start of its 10 minutes. Use `remove_bad_values=True` (0.5.3 or later): the PDAC columns
-  hold the sentinels 9988 and 9989 where they have no value, and the FD columns hold 9999; all three are emptied.
+  Each row is indexed by the start of its 10 minutes. Use `remove_bad_values=True` (0.5.3 or later): values from 9987
+  to 9999 are ZX's sentinels for bad data (the datapack's data dictionary lists them), and the loaders empty them.
+  In the ZXTM's 10-minute files the PDAC columns hold 9988 and 9989, and other columns 9991 and 9999.
   These files are the ZXTM's own 10-minute averages. The [ZXTM minute means](#pre-built-minute-tables) are built
   by the package from its high-resolution files, and are what the T03 → T07 LOS columns are scored on.
 - **The ZX300 ground LiDAR (unit 2428) for the T11 → T14 periods**, 10-minute files. It stands about 280 m north

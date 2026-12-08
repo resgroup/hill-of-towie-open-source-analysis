@@ -130,10 +130,14 @@ want it. The files are whole UTC days: every day that a period, or the hour eith
   `FD Wind Yaw Misalignment (deg) at 208m`) have the opposite sign to the [yaw misalignment](#tags-that-matter) used
   here. In the training data T07 hardly misaligns, so the two only track each other once T07 is clearly off the wind.
   Each row is indexed by the start of its 10 minutes. Use `remove_bad_values=True` (0.5.3 or later): the PDAC columns
-  hold the sentinels 9988 and 9989 where they have no value.
+  hold the sentinels 9988 and 9989 where they have no value, and the FD columns hold 9999; all three are emptied.
+  These files are the ZXTM's own 10-minute averages. The [ZXTM minute means](#pre-built-minute-tables) are built
+  by the package from its high-resolution files, and are what the T03 → T07 LOS columns are scored on.
 - **The ZX300 ground LiDAR (unit 2428) for the T11 → T14 periods**, 10-minute files. It stands about 280 m north
   of T11 and measures wind speed and direction at eleven heights from 17 m to 263 m, so it gives shear and veer.
-  The 58 m columns are at hub height. Each row is indexed by the start of its 10 minutes.
+  The 58 m columns are at hub height. Each row is indexed by the start of its 10 minutes. Besides the numeric
+  columns, `load_zx_lidar_10min_data` returns four text columns (`Time and Date`, `Info. Flags`, `Status Flags`,
+  `GPS`) that the pre-built table leaves out.
 
 There is no ZXTM data for the T03 → T07 periods, where it is what you predict, and no LiDAR data for T03.
 
@@ -218,7 +222,7 @@ logging.basicConfig(level=logging.INFO)
 - **How much there is.** In January to April there are roughly 5,000 minutes that pass the scored-minute filter
   for T03 → T07, 10,000 for T11 → T14 and under 2,000 for T07 → T04, which has little wind from its window in
   those months. T07 → T08 has 10-minute data only.
-- **A warning at the end of the datapack.** A load that runs to 2026-04-30 logs
+- **A warning at the end of the datapack.** A load with `end_dt_excl` of 2026-05-01 logs
   `has no fastlog file for ... (2026-05-01)`. The loader looks ten minutes past the end of each load, and there is
   no data after April. Nothing is lost. `load_zxtm_minute_df` does the same, and so does `training_truth` for
   T03 → T07 without `los_minutes`: `... fastlog files not found in .../timeseries/5060, e.g.
@@ -350,8 +354,10 @@ test["upstream_power_10min_kW"] = (
 The timestamps are stored at microsecond resolution. With pandas 2 the package's own tables are at nanosecond
 resolution: the instants are the same and the tables align, but a strict comparison of the two (`Series.equals`,
 `assert_frame_equal`, or comparing `asi8` values) reports a difference. With pandas 3 the challenge's minute
-tables are at microsecond resolution too, but the LiDAR loaders (`load_zx_lidar_10min_data`) still give nanoseconds:
-use `as_unit("us")` before comparing or intersecting their index with a pre-built table's.
+tables are at microsecond resolution too, but the LiDAR loaders (`load_zx_lidar_10min_data` and
+`load_zxtm_minute_df`) still give nanoseconds: use `as_unit("us")` before comparing or intersecting their index
+with a pre-built table's. `uv add hot-open` in a new project gives pandas 3, while the repository's own
+environment, which the worked examples run in, has pandas 2.
 
 The 1 Hz data is still there for anything the minute tables do not hold: other tags, other turbines, other
 averaging.

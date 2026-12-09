@@ -1,6 +1,6 @@
 # hot-open
 
-Helpers for loading the [Hill of Towie open wind farm dataset](https://zenodo.org/records/22662930)
+Helpers for loading the [Hill of Towie open wind farm dataset](https://zenodo.org/records/25017004)
 into pandas: 10-minute SCADA, ~1 Hz turbine fastlog, ZX300/ZXTM LiDAR, turbine metadata and ERA5
 reanalysis. Input files are downloaded from Zenodo on first use, and intermediate results are cached
 as parquet.
@@ -55,7 +55,7 @@ The first call downloads the files it needs from Zenodo (~12 GB for the fastlog)
 | `hot_open.wake_model_challenge` | Hill of Towie wake steering challenge: minute data (`minute_data`), ZXTM geometry (`zxtm`), submission format and score (`scoring`), training truth (`truth`) ([instructions](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/scripts/wake_model_challenge_2026/README.md)) |
 
 Field definitions, reference frames and known data quality issues are documented in
-`Hill_of_Towie_data_dictionary.md` in the [Zenodo data pack](https://zenodo.org/records/22662930).
+`Hill_of_Towie_data_dictionary.md` in the [Zenodo data pack](https://zenodo.org/records/25017004).
 
 ## Configuration
 

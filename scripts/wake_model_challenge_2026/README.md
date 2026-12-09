@@ -72,7 +72,7 @@ needs nothing else.
 
 ### Training data: the public datapack
 
-[Hill of Towie open dataset v2.1.0](https://zenodo.org/records/22662930) on Zenodo. Its `README.md` and
+[Hill of Towie open dataset v2.2.0](https://zenodo.org/records/25017004) on Zenodo. Its `README.md` and
 `Hill_of_Towie_data_dictionary.md` describe every file and column; read the dictionary's sections on reference
 frames and on the fastlog. The parts that matter here:
 

@@ -1,5 +1,6 @@
 """Helpers to download data from external sources."""
 
+import hashlib
 import json
 import logging
 import math
@@ -20,7 +21,7 @@ logger = logging.getLogger(__name__)
 BYTES_IN_1MB = 1024 * 1024
 CHUNK_SIZE = 10 * BYTES_IN_1MB
 SMALL_FILE_THRESHOLD_BYTES = 2 * BYTES_IN_1MB
-_HOT_V2_RECORD_ID = "22662930"
+_HOT_V2_RECORD_ID = "25017004"
 
 # Network resilience knobs for streamed Zenodo downloads.
 # ``timeout`` is passed to ``requests.get`` as a ``(connect, read)`` tuple.
@@ -136,7 +137,7 @@ def _download_one_file(
     _file_url = file_entry["links"]["self"]
     dst_fpath = output_dir / _file_name
 
-    if cache_overwrite and dst_fpath.is_file():
+    if dst_fpath.is_file() and (cache_overwrite or _is_stale_small_file(dst_fpath, file_entry)):
         dst_fpath.unlink()
 
     already_complete = dst_fpath.is_file() and dst_fpath.stat().st_size >= _file_size
@@ -222,6 +223,18 @@ def _download_one_file(
 
     msg = "unreachable: retry loop should have returned or raised"
     raise RuntimeError(msg)
+
+
+def _is_stale_small_file(fpath: Path, file_entry: dict) -> bool:
+    """Whether a local small file differs from the md5 Zenodo publishes for it.
+
+    Files at or over ``SMALL_FILE_THRESHOLD_BYTES``, and entries without an md5, are never stale.
+    """
+    checksum = file_entry.get("checksum", "")
+    if file_entry["size"] >= SMALL_FILE_THRESHOLD_BYTES or not checksum.startswith("md5:"):
+        return False
+    local_md5 = hashlib.md5(fpath.read_bytes(), usedforsecurity=False).hexdigest()
+    return local_md5 != checksum.removeprefix("md5:")
 
 
 def _resolve_download_failure(

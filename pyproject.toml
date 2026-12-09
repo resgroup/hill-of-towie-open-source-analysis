@@ -1,6 +1,6 @@
 [project]
 name = "hot_open"
-version = "0.5.3"
+version = "0.5.4"
 description = "Project for open analysis of the Hill of Towie SCADA open source dataset"
 authors = [
     { name = "Alex Clerc", email = "alex.clerc@res-group.com" }
@@ -58,7 +58,7 @@ wake-model-challenge = [
 
 [project.urls]
 Homepage = "https://github.com/resgroup/hill-of-towie-open-source-analysis"
-Dataset = "https://zenodo.org/records/22662930"
+Dataset = "https://zenodo.org/records/25017004"
 
 [build-system]
 requires = ["hatchling"]

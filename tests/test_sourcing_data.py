@@ -1,3 +1,4 @@
+import hashlib
 import io
 import json
 import zipfile
@@ -261,6 +262,69 @@ class TestDownloadZenodoData:
         assert len(file_calls) == 1
         assert file_calls[0].request.headers.get("Range") == f"bytes={len(prefix)}-"
 
+    @staticmethod
+    @responses.activate
+    @pytest.mark.parametrize("local_content", [b"# v1\n", b"# an older and longer README\n"])
+    def test_replaces_small_file_whose_md5_differs(tmp_path: Path, local_content: bytes) -> None:
+        """A small file left by an earlier dataset version is downloaded afresh, not resumed or kept."""
+        fname = "README.md"
+        new_content = b"# version 2\n"
+        (tmp_path / fname).write_bytes(local_content)
+
+        responses.add(
+            responses.Response(
+                method="GET",
+                url="https://zenodo.org/api/records/fake-id",
+                json={
+                    "files": [
+                        {
+                            "key": fname,
+                            "links": {"self": "http://myfile.url"},
+                            "size": len(new_content),
+                            "checksum": f"md5:{hashlib.md5(new_content, usedforsecurity=False).hexdigest()}",
+                        }
+                    ]
+                },
+            )
+        )
+        responses.add(responses.Response(method="GET", url="http://myfile.url", body=new_content))
+
+        download_zenodo_data(record_id="fake-id", output_dir=tmp_path, filenames=[fname])
+
+        assert (tmp_path / fname).read_bytes() == new_content
+        file_calls = [c for c in responses.calls if (c.request.url or "").startswith("http://myfile.url")]
+        assert len(file_calls) == 1
+        assert "Range" not in file_calls[0].request.headers
+
+    @staticmethod
+    @responses.activate
+    def test_keeps_small_file_whose_md5_matches(tmp_path: Path) -> None:
+        fname = "README.md"
+        content = b"# README\n"
+        (tmp_path / fname).write_bytes(content)
+
+        responses.add(
+            responses.Response(
+                method="GET",
+                url="https://zenodo.org/api/records/fake-id",
+                json={
+                    "files": [
+                        {
+                            "key": fname,
+                            "links": {"self": "http://myfile.url"},
+                            "size": len(content),
+                            "checksum": f"md5:{hashlib.md5(content, usedforsecurity=False).hexdigest()}",
+                        }
+                    ]
+                },
+            )
+        )
+
+        download_zenodo_data(record_id="fake-id", output_dir=tmp_path, filenames=[fname])
+
+        assert (tmp_path / fname).read_bytes() == content
+        assert not [c for c in responses.calls if (c.request.url or "").startswith("http://myfile.url")]
+
 
 class TestEnsureHotDataFiles:
     @staticmethod
@@ -272,7 +336,7 @@ class TestEnsureHotDataFiles:
         responses.add(
             responses.Response(
                 method="GET",
-                url="https://zenodo.org/api/records/22662930",
+                url="https://zenodo.org/api/records/25017004",
                 json={"files": [{"key": fname, "links": {"self": "http://myfile.url"}, "size": len(expected_content)}]},
             )
         )
@@ -373,7 +437,7 @@ class TestEnsureExtracted:
         responses.add(
             responses.Response(
                 method="GET",
-                url="https://zenodo.org/api/records/22662930",
+                url="https://zenodo.org/api/records/25017004",
                 json={"files": [{"key": zip_name, "links": {"self": "http://lidar.zip.url"}, "size": len(zip_bytes)}]},
             )
         )
@@ -413,7 +477,7 @@ class TestEnsureExtracted:
         responses.add(
             responses.Response(
                 method="GET",
-                url="https://zenodo.org/api/records/22662930",
+                url="https://zenodo.org/api/records/25017004",
                 json={"files": [{"key": zip_name, "links": {"self": "http://lidar.zip.url"}, "size": len(zip_bytes)}]},
             )
         )
@@ -433,7 +497,7 @@ class TestEnsureExtracted:
         responses.add(
             responses.Response(
                 method="GET",
-                url="https://zenodo.org/api/records/22662930",
+                url="https://zenodo.org/api/records/25017004",
                 json={"files": [{"key": zip_name, "links": {"self": "http://garbage.url"}, "size": 4}]},
             )
         )

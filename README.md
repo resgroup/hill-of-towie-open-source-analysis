@@ -7,16 +7,16 @@
 [![Typing: mypy](https://img.shields.io/badge/typing-mypy-yellow.svg)](https://github.com/python/mypy)
 [![CI](https://github.com/resgroup/hill-of-towie-open-source-analysis/actions/workflows/ci.yaml/badge.svg)](https://github.com/resgroup/hill-of-towie-open-source-analysis/actions/workflows/ci.yaml)
 
-Analysis of the Hill of Towie wind farm open dataset: https://zenodo.org/records/22662930
+Analysis of the Hill of Towie wind farm open dataset: https://zenodo.org/records/25017004
 
 This repo contains analysis and helper functions to:
-- download the [open dataset from Zenodo](https://zenodo.org/records/22662930) which includes 10-minute SCADA, ~1Hz fastlog collected by [Anemo](https://www.res-group.com/digital-solutions/anemo/), controller telemetry and LiDAR data.
+- download the [open dataset from Zenodo](https://zenodo.org/records/25017004) which includes 10-minute SCADA, ~1Hz fastlog collected by [Anemo](https://www.res-group.com/digital-solutions/anemo/), controller telemetry and LiDAR data.
 - estimate energy uplift thanks to upgrades using the [wind-up](https://github.com/resgroup/wind-up) library
 - ad-hoc analysis of the [Dynamic Yaw](https://www.res-group.com/digital-solutions/dynamic-yaw/) trial, including wake-steering event finding and LiDAR analysis.
 
 **New to the dataset?** Field definitions, reference frames and known data quality issues are
 documented in `Hill_of_Towie_data_dictionary.md` in the
-[Zenodo data pack](https://zenodo.org/records/22662930).
+[Zenodo data pack](https://zenodo.org/records/25017004).
 
 **Working with the fastlog?** How it is resampled to a regular timebase, which aggregates are
 available, and how to reuse the chunked cache on your own data source is described in

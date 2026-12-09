@@ -12,7 +12,7 @@ permissions:
 
 env:
   # Keep in step with _HOT_V2_RECORD_ID in src/hot_open/sourcing_data.py.
-  HOT_V2_RECORD_ID: "22662930"
+  HOT_V2_RECORD_ID: "25017004"
   # Bump when a test starts needing a fixture day or tag the cached run never fetched.
   ZENODO_CACHE_VERSION: v1
 

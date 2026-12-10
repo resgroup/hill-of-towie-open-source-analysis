@@ -63,7 +63,8 @@ uv init --python 3.13
 uv add hot-open
 ```
 
-These instructions are for version 0.5.3 or later: earlier versions have an older scoring period for T11 → T14.
+These instructions are for version 0.5.4 or later: earlier versions have an older scoring period for T11 → T14
+or write submissions without the `row_id` column Kaggle needs.
 
 [The simplest submission](#the-simplest-submission-copy-the-upstream-turbine) below is a complete example that
 needs nothing else.
@@ -97,7 +98,10 @@ unsteered wake only.
 
 ### Scoring-day inputs
 
-> **Placeholder:** the download location of the scoring-day inputs will be added here before the challenge opens.
+The scoring-day inputs are the `scoring_day_inputs` folder on the
+[challenge's Kaggle page](https://www.kaggle.com/competitions/hill-of-towie-wind-turbine-wake-model-challenge/data).
+You only need them for tags or averaging that the [pre-built minute tables](#pre-built-minute-tables) on the same
+page do not hold.
 
 Two folders and a `README.md` that lists what they hold. The first is `turbine_fastlog/Filestore/FL/HOT/<station number>/<date>/`, in the same layout and file
 format as the datapack fastlog. It holds the upstream turbine's files for its own periods: T03 (station 2304512) for the
@@ -490,16 +494,22 @@ minute of every period, 2,910 rows.
 
 | Column | Content |
 |---|---|
+| `row_id` | The row's number, 0 to 2,909, as in the template. Do not change: Kaggle matches rows by it. |
 | `timestamp_utc` | Start of the minute, as in the template (`2026-07-18T21:00:00Z`). Do not change. |
 | `pair` | The turbine pair, as in the template. Do not change. |
 | `downstream_power_kW` | Your prediction of the downstream turbine's mean power over that minute. |
 | `zxtm_126m_left_los_ms` | T03 → T07 rows: the ZXTM Left LOS speed, range 126 m, height 59.0 m, minute mean. Predicted per minute, scored on 10-minute means. |
 | `zxtm_126m_right_los_ms` | T03 → T07 rows: the same for the Right beam. |
 
-A submission is rejected if a column is missing; a timestamp is missing, duplicated or extra; a `pair` differs
-from the template; a power is blank or not finite; or, in a T03 → T07 row, an LOS speed is blank, not finite or
-negative. The two LOS columns are ignored in the other pairs' rows and may be left blank there. Extra columns are
-ignored. To check a file before sending it:
+A submission is rejected if a column is missing; a timestamp is missing, duplicated or extra; a `row_id` or `pair`
+differs from the template's for its timestamp; a power is blank or not finite; or, in a T03 → T07 row, an LOS speed is blank, not finite or
+negative. The two LOS columns are ignored in the other pairs' rows. Extra columns are ignored by the package's
+scorer.
+
+Submit the file on the
+[challenge's Kaggle page](https://www.kaggle.com/competitions/hill-of-towie-wind-turbine-wake-model-challenge).
+Kaggle wants the six columns and no empty cell, so put a number such as 0 in the LOS columns of the other
+pairs' rows. To check a file before sending it:
 
 ```python
 from pathlib import Path
@@ -514,7 +524,7 @@ To build one in Python, start from the blank template, fill in the value columns
 from pathlib import Path
 from hot_open.wake_model_challenge.scoring import submission_template, write_submission
 
-submission = submission_template()  # one row per minute, indexed by UTC time, with the pair filled in
+submission = submission_template()  # one row per minute, indexed by UTC time, with row_id and pair filled in
 # fill submission["downstream_power_kW"] and, in T03 -> T07 rows, the two LOS columns
 write_submission(submission, Path("submission.csv"))  # validates, then writes
 ```
@@ -568,6 +578,12 @@ Lower is better, and a perfect submission scores 0. The divisors 0.4 and 20 are 
 the errors of a simple empirical model without steering on toggle-on T03 → T07 minutes in the datapack: per
 minute for power, per 10-minute block for L−R. They only put the four terms on a similar scale; a score of about 1
 is a rough "no better than ignoring steering". The measurements are noisy and no model gets near 0.
+
+On Kaggle the score is computed by
+[`kaggle_metric.py`](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/scripts/wake_model_challenge_2026/kaggle_metric.py),
+which gives the same number as the package's scorer. Kaggle has a public and a private leaderboard: some whole
+scoring periods count for the public one and the others for the private one, and each is the formula above on its
+own periods. Which periods are public is not published.
 
 ## Scoring yourself on training data
 

@@ -19,6 +19,7 @@ from hot_open.wake_model_challenge.scoring import (
     PAIRS_BY_NAME,
     POWER_NORMALISER,
     RIGHT_LOS_COL,
+    ROW_ID_COL,
     SCORING_PERIODS,
     SUBMISSION_COLS,
     TEMPLATE_PATH,
@@ -41,6 +42,7 @@ from hot_open.wake_model_challenge.scoring import (
     score_training_by,
     scored_minutes,
     submission_pairs,
+    submission_row_ids,
     submission_template,
     submission_timestamps,
     validate_submission,
@@ -76,7 +78,8 @@ def _truth() -> pd.DataFrame:
 
 
 def _submission_csv_df(values: pd.DataFrame) -> pd.DataFrame:
-    return values.reset_index(names=TIMESTAMP_COL).assign(
+    with_ids = values.assign(**{ROW_ID_COL: submission_row_ids().reindex(values.index).to_numpy()})
+    return with_ids.reset_index(names=TIMESTAMP_COL).assign(
         **{TIMESTAMP_COL: lambda df: df[TIMESTAMP_COL].dt.strftime("%Y-%m-%dT%H:%M:%SZ")}
     )
 
@@ -135,7 +138,8 @@ def test_committed_template_matches_submission_timestamps(tmp_path: Path) -> Non
     assert template.loc[0, TIMESTAMP_COL] == "2026-06-11T02:00:00Z"
     assert template.loc[0, PAIR_COL] == "T11->T14"
     assert template[list(VALUE_COLS)].isna().all().all()
-    assert submission_template().shape == (N_MINUTES, 4)
+    assert template[ROW_ID_COL].tolist() == list(range(N_MINUTES))
+    assert submission_template().shape == (N_MINUTES, 5)
 
 
 def test_read_submission_round_trips_a_csv(tmp_path: Path) -> None:
@@ -166,6 +170,14 @@ def test_rejects_a_missing_column(col: str) -> None:
     """Each submission column, the timestamp and pair included, is required."""
     with pytest.raises(ValueError, match="missing columns"):
         validate_submission(_perfect_submission().drop(columns=col))
+
+
+def test_rejects_a_wrong_row_id() -> None:
+    """Kaggle matches rows by row id, so a row id that is not the template's for its timestamp is caught."""
+    sub = _perfect_submission()
+    sub.loc[_row(sub, "T07->T04"), ROW_ID_COL] = 0
+    with pytest.raises(ValueError, match="wrong row_id"):
+        validate_submission(sub)
 
 
 def test_rejects_a_wrong_pair() -> None:

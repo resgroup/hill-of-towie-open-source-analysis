@@ -173,7 +173,9 @@ def test_los_values_outside_the_lidar_pair_are_ignored() -> None:
         (PAIR_COL, "T07->T04", "T07->T08", "wrong pair"),
     ],
 )
-def test_an_invalid_submission_gets_a_participant_visible_error(col: str, pair: str, bad: object, match: str) -> None:
+def test_an_invalid_submission_gets_a_participant_visible_error(
+    col: str, pair: str, bad: float | str, match: str
+) -> None:
     """A bad value must fail with a message the participant sees, not a silent NaN score."""
     solution = solution_df(_truth(), public_period_starts=PUBLIC_STARTS)
     submission = _predictions().astype({PAIR_COL: object})
@@ -252,3 +254,16 @@ def test_solution_survives_a_csv_round_trip(tmp_path: Path) -> None:
     solution.to_csv(path, index=False, lineterminator="\n")
     expected = score_submission(validate_submission(submission), truth=truth)["score"]
     assert _kaggle_score(pd.read_csv(path), submission) == pytest.approx(expected, rel=1e-9)
+
+
+def test_row_ids_match_as_integers() -> None:
+    """A row id written as 7.0 or "7" is the same row; one that is not an integer is refused."""
+    solution = solution_df(_truth(), public_period_starts=PUBLIC_STARTS).drop(columns=USAGE_COL)
+    submission = _predictions()
+    as_float = submission.astype({ROW_ID_COL: float})
+    as_text = submission.astype({ROW_ID_COL: str})
+    expected = score(solution, submission, ROW_ID_COL)
+    assert score(solution, as_float, ROW_ID_COL) == score(solution, as_text, ROW_ID_COL) == expected
+    as_float.loc[as_float.index[0], ROW_ID_COL] = 0.5
+    with pytest.raises(ParticipantVisibleError, match="must be an integer"):
+        score(solution, as_float, ROW_ID_COL)

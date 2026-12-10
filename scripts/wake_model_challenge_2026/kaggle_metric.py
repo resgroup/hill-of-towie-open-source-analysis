@@ -58,6 +58,16 @@ def _utc_times(times: pd.Series) -> pd.DatetimeIndex:
     return pd.DatetimeIndex(pd.to_datetime(times.astype(str), utc=True, format="ISO8601", errors="coerce"))
 
 
+def _row_ids(ids: pd.Series, row_id_column_name: str) -> pd.Index:
+    """Return ``ids`` as integers, so ``7``, ``"7"`` and ``7.0`` match; raise for one that is not an integer."""
+    numbers = pd.to_numeric(ids, errors="coerce")
+    bad = numbers.isna() | (numbers % 1 != 0)
+    if bad.any():
+        msg = f"{row_id_column_name} must be an integer, got {ids[bad].iloc[0]!r}"
+        raise ParticipantVisibleError(msg)
+    return pd.Index(numbers.astype("int64"), name=row_id_column_name)
+
+
 def _submission_values(solution: pd.DataFrame, submission: pd.DataFrame, row_id_column_name: str) -> pd.DataFrame:
     """Return the submission's value columns as numbers on the solution's rows, or raise for an invalid one."""
     required = (row_id_column_name, TIMESTAMP_COL, PAIR_COL, DOWNSTREAM_POWER_COL, *LOS_COLS)
@@ -65,7 +75,7 @@ def _submission_values(solution: pd.DataFrame, submission: pd.DataFrame, row_id_
     if missing_cols:
         msg = f"submission is missing columns {missing_cols}"
         raise ParticipantVisibleError(msg)
-    ids = submission[row_id_column_name].astype(str)
+    ids = _row_ids(submission[row_id_column_name], row_id_column_name)
     if ids.duplicated().any():
         msg = f"submission has duplicated {row_id_column_name} values, e.g. {ids[ids.duplicated()].iloc[0]}"
         raise ParticipantVisibleError(msg)
@@ -134,7 +144,7 @@ def score(solution: pd.DataFrame, submission: pd.DataFrame, row_id_column_name: 
     >>> round(score(solution.copy(), submission.copy(), "row_id"), 6)
     1.0
     """
-    solution = solution.set_index(solution[row_id_column_name].astype(str))
+    solution = solution.set_index(_row_ids(solution[row_id_column_name], row_id_column_name))
     values = _submission_values(solution, submission, row_id_column_name)
     power_scored = solution[POWER_SCORED_COL].astype(int).eq(1)
     lidar_scored = solution[LIDAR_SCORED_COL].astype(int).eq(1)

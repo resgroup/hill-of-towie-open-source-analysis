@@ -54,6 +54,7 @@ dev = [
 ]
 wake-model-challenge = [
     "floris>=4.7",
+    "kagglehub>=1.0.2",
 ]
 
 [project.urls]

@@ -4,10 +4,11 @@ The challenge has four turbine pairs (``PAIRS``): an upstream turbine and a down
 T03 is upstream of T07, T11 of T14 and T07 of T08 and T04. Each scoring period belongs to one pair.
 
 A submission is one CSV with a row for every minute of every scoring period (``submission_timestamps()``) and
-columns ``SUBMISSION_COLS``: the minute start in UTC, the pair, the downstream turbine's minute-mean power and,
+columns ``SUBMISSION_COLS``: the row number in the template, the minute start in UTC, the pair, the downstream
+turbine's minute-mean power and,
 for T03 -> T07 minutes only, the ZXTM 126 m range, 59 m segment height Left and Right LOS speed minute means. The
 LOS columns are ignored, and may be blank, in the other pairs' minutes. ``TEMPLATE_PATH`` is a blank one with the
-pair filled in.
+row number, timestamp and pair filled in. Kaggle matches rows by ``ROW_ID_COL``, as it cannot use a time column.
 
 The scorer picks the scored minutes from the truth file: upstream consensus wind direction in the pair's window,
 upstream nacelle wind speed in ``WS_RANGE_MS``, both turbines operating normally all minute and upstream power
@@ -126,6 +127,7 @@ LIDAR_MINUTES_COL = "lidar_minutes"
 UPSTREAM_SCORED_MINUTES_COL = "upstream_scored_minutes"
 MIN_UPSTREAM_SCORED_MINUTES_PER_10MIN = 8
 
+ROW_ID_COL = "row_id"
 TIMESTAMP_COL = "timestamp_utc"
 PAIR_COL = "pair"
 DOWNSTREAM_POWER_COL = "downstream_power_kW"
@@ -133,7 +135,7 @@ LEFT_LOS_COL = "zxtm_126m_left_los_ms"
 RIGHT_LOS_COL = "zxtm_126m_right_los_ms"
 LOS_COLS = (LEFT_LOS_COL, RIGHT_LOS_COL)
 VALUE_COLS = (DOWNSTREAM_POWER_COL, *LOS_COLS)
-SUBMISSION_COLS = (TIMESTAMP_COL, PAIR_COL, *VALUE_COLS)
+SUBMISSION_COLS = (ROW_ID_COL, TIMESTAMP_COL, PAIR_COL, *VALUE_COLS)
 
 UPSTREAM_WD_COL = "upstream_wind_direction_deg"
 UPSTREAM_WS_COL = "upstream_wind_speed_ms"
@@ -170,20 +172,34 @@ def submission_timestamps() -> pd.DatetimeIndex:
     return pd.DatetimeIndex(submission_pairs().index)
 
 
+def submission_row_ids() -> pd.Series:
+    """Return the ``ROW_ID_COL`` of every submission minute, 0 upwards in time order, indexed by the UTC minute."""
+    timestamps = submission_timestamps()
+    return pd.Series(np.arange(len(timestamps)), index=timestamps, name=ROW_ID_COL)
+
+
 def submission_template() -> pd.DataFrame:
-    """Return a blank submission: every timestamp, its pair, empty value columns."""
+    """Return a blank submission indexed by timestamp: every row id, its pair, empty value columns."""
     template = submission_pairs().to_frame()
+    template.insert(0, ROW_ID_COL, submission_row_ids().to_numpy())
     for col in VALUE_COLS:
         template[col] = np.nan
     return template
 
 
+def _submission_csv_frame(submission: pd.DataFrame) -> pd.DataFrame:
+    """Return ``submission``, indexed by UTC minute, as its CSV rows: ``SUBMISSION_COLS`` first, timestamps as text."""
+    out = submission.copy()
+    out.index = pd.DatetimeIndex(out.index).strftime(TIMESTAMP_FORMAT).rename(TIMESTAMP_COL)
+    out = out.reset_index()
+    first = [col for col in SUBMISSION_COLS if col in out.columns]
+    return out[first + [col for col in out.columns if col not in first]]
+
+
 def write_submission_template(path: Path = TEMPLATE_PATH) -> None:
     """Write the blank submission CSV to ``path``."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    template = submission_template()
-    template.index = pd.DatetimeIndex(template.index).strftime(TIMESTAMP_FORMAT).rename(TIMESTAMP_COL)
-    template.to_csv(path, lineterminator="\n")
+    _submission_csv_frame(submission_template()).to_csv(path, index=False, lineterminator="\n")
 
 
 def _lidar_minutes(pairs: pd.Series) -> pd.Series:
@@ -194,7 +210,8 @@ def validate_submission(submission: pd.DataFrame) -> pd.DataFrame:
     """Return the pair and value columns of ``submission`` indexed by UTC minute in template order.
 
     ``submission`` has the ``SUBMISSION_COLS`` as columns; extra columns are ignored. ``ValueError`` is raised if a
-    column is missing, a timestamp is missing, duplicated or extra, a pair differs from the template's, a downstream
+    column is missing, a timestamp is missing, duplicated or extra, a row id or pair differs from the template's, a
+    downstream
     power is not finite, or, in a LiDAR pair's minutes, an LOS speed is not finite or is negative. The ZXTM reports
     LOS speed magnitudes; zero is allowed. LOS values in other pairs' minutes are returned as NaN.
     """
@@ -215,6 +232,14 @@ def validate_submission(submission: pd.DataFrame) -> pd.DataFrame:
         msg = (
             f"submission has {len(missing)} missing timestamps {list(missing[:3])} "
             f"and {len(extra)} extra {list(extra[:3])}"
+        )
+        raise ValueError(msg)
+    row_ids = pd.to_numeric(submission[ROW_ID_COL], errors="coerce").set_axis(timestamps).reindex(expected)
+    wrong_id = pd.Series(row_ids.to_numpy() != submission_row_ids().to_numpy(), index=expected)
+    if wrong_id.any():
+        msg = (
+            f"submission has {wrong_id.sum()} minutes with the wrong {ROW_ID_COL}, e.g. {row_ids[wrong_id].iloc[0]!r} "
+            f"at {wrong_id.idxmax()} where the template has {submission_row_ids()[wrong_id].iloc[0]}"
         )
         raise ValueError(msg)
     pairs = submission[PAIR_COL].astype(str).set_axis(timestamps).reindex(expected)
@@ -262,15 +287,17 @@ def write_submission(submission: pd.DataFrame, path: str | Path) -> None:
     """Validate ``submission`` and write it to ``path`` as a submission CSV.
 
     ``submission`` is indexed by minute start (UTC; a naive index is taken to be UTC) with the pair and value
-    columns, like ``submission_template()`` with its value columns filled in. ``ValueError`` is raised, and nothing
-    written, if it is not valid.
+    columns, like ``submission_template()`` with its value columns filled in. The ``ROW_ID_COL`` is added from the
+    template if absent. ``ValueError`` is raised, and nothing written, if it is not valid.
     """
     out = _utc_index(submission)
-    out.index = pd.DatetimeIndex(out.index).strftime(TIMESTAMP_FORMAT).rename(TIMESTAMP_COL)
-    validate_submission(out.reset_index())
+    if ROW_ID_COL not in out.columns:
+        out.insert(0, ROW_ID_COL, submission_row_ids().reindex(out.index).astype("Int64").to_numpy())
+    out = _submission_csv_frame(out)
+    validate_submission(out)
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    out.to_csv(path, lineterminator="\n")
+    out.to_csv(path, index=False, lineterminator="\n")
 
 
 def scored_minutes(truth: pd.DataFrame) -> pd.DataFrame:

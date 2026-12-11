@@ -77,12 +77,16 @@ def _submission_values(solution: pd.DataFrame, submission: pd.DataFrame, row_id_
         raise ParticipantVisibleError(msg)
     ids = _row_ids(submission[row_id_column_name], row_id_column_name)
     if ids.duplicated().any():
-        msg = f"submission has duplicated {row_id_column_name} values, e.g. {ids[ids.duplicated()].iloc[0]}"
+        msg = f"submission has duplicated {row_id_column_name} values, e.g. {ids[ids.duplicated()][0]}"
         raise ParticipantVisibleError(msg)
     submission = submission.set_index(ids)
     not_submitted = solution.index.difference(submission.index)
     if len(not_submitted):
         msg = f"submission is missing {len(not_submitted)} rows, e.g. {not_submitted[0]}"
+        raise ParticipantVisibleError(msg)
+    extra = submission.index.difference(solution.index)
+    if len(extra):
+        msg = f"submission has {len(extra)} rows that are not in the sample submission, e.g. {extra[0]}"
         raise ParticipantVisibleError(msg)
     submission = submission.reindex(solution.index)
     wrong_time = pd.Series(

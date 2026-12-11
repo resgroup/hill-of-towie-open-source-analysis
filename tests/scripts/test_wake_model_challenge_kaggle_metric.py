@@ -195,6 +195,17 @@ def test_a_missing_column_or_row_gets_a_participant_visible_error() -> None:
         score(solution.drop(columns=USAGE_COL), submission.iloc[1:], ROW_ID_COL)
 
 
+def test_an_extra_or_repeated_row_gets_a_participant_visible_error() -> None:
+    """Rows beyond the sample submission's must fail, not be dropped and the rest scored."""
+    solution = solution_df(_truth(), public_period_starts=PUBLIC_STARTS).drop(columns=USAGE_COL)
+    submission = _predictions()
+    extra = submission.iloc[[-1]].assign(**{ROW_ID_COL: int(submission[ROW_ID_COL].max()) + 1})
+    with pytest.raises(ParticipantVisibleError, match="1 rows that are not in the sample submission"):
+        score(solution, pd.concat([submission, extra]), ROW_ID_COL)
+    with pytest.raises(ParticipantVisibleError, match="duplicated"):
+        score(solution, pd.concat([submission, submission.iloc[[0]]]), ROW_ID_COL)
+
+
 def test_a_timestamp_that_is_not_its_row_ids_gets_a_participant_visible_error() -> None:
     """Rows are matched by row id, so a file whose values are shifted against their row ids must be refused."""
     solution = solution_df(_truth(), public_period_starts=PUBLIC_STARTS)

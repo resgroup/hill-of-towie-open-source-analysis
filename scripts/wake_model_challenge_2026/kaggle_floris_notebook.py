@@ -369,7 +369,8 @@ print(f"wrote submission.csv: {len(result)} rows")
 result.head()
 
 # %% [markdown]
-# The LiDAR columns are filled only where T07 is downstream (T03 → T07); elsewhere they stay empty.
+# The LiDAR columns are predicted only where T07 is downstream (T03 → T07). Every row needs a number, so the other
+# pairs' rows get 0 there; those cells are not scored.
 
 # %%
 result[result["pair"].str.endswith("T07")].head()

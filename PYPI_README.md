@@ -52,9 +52,9 @@ The first call downloads the files it needs from Zenodo (~12 GB for the fastlog)
 | `hot_open.unpack` | `unpack_local_scada_data_v2()`, `unpack_local_meta_data()`: the whole SCADA dataset and metadata in [wind-up](https://github.com/resgroup/wind-up) format |
 | `hot_open.era5_helpers` | `get_hot_era5_hourly_df()`, `get_hot_reanalysis_datasets()`: ERA5 for the site via the Open-Meteo archive API |
 | `hot_open.sourcing_data` | `ensure_hot_data_files()`: download specific dataset files from Zenodo |
-| `hot_open.wake_model_challenge` | Hill of Towie wake steering challenge: minute data (`minute_data`), ZXTM geometry (`zxtm`), submission format and score (`scoring`), training truth (`truth`) ([instructions](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/scripts/wake_model_challenge_2026/README.md)) |
+| `hot_open.wake_model_challenge` | Wakes in the Wild wake steering challenge: minute data (`minute_data`), ZXTM geometry (`zxtm`), submission format and score (`scoring`), training truth (`truth`) ([instructions](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/scripts/wake_model_challenge_2026/README.md)) |
 
-Field definitions, reference frames and known data quality issues are documented in
+Field definitions, reference frames and data notes are documented in
 `Hill_of_Towie_data_dictionary.md` in the [Zenodo data pack](https://zenodo.org/records/25017004).
 
 ## Configuration

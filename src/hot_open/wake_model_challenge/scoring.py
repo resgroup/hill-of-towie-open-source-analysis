@@ -1,4 +1,4 @@
-"""Scoring for the Hill of Towie wake steering challenge.
+"""Scoring for the Wakes in the Wild wake steering challenge.
 
 The challenge has four turbine pairs (``PAIRS``): an upstream turbine and a downstream turbine in its wake.
 T03 is upstream of T07, T11 of T14 and T07 of T08 and T04. Each scoring period belongs to one pair.
@@ -546,7 +546,7 @@ def lidar_block_means(predictions: pd.DataFrame, *, truth: pd.DataFrame) -> tupl
 
 def main() -> None:
     """Score the submission CSV and truth parquet given on the command line and print the result as JSON."""
-    parser = argparse.ArgumentParser(description="Score a Hill of Towie wake steering challenge submission.")
+    parser = argparse.ArgumentParser(description="Score a Wakes in the Wild submission.")
     parser.add_argument("submission", type=Path, help="submission CSV")
     parser.add_argument("truth", type=Path, help="truth parquet")
     args = parser.parse_args()

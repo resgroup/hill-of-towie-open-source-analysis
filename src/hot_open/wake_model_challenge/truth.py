@@ -1,4 +1,4 @@
-"""Measured values in the scorer's format for the Hill of Towie wake steering challenge.
+"""Measured values in the scorer's format for the Wakes in the Wild wake steering challenge.
 
 ``training_truth`` builds, for any pair and any period in the public datapack, the frame that the scorer compares
 predictions against: the pair, the upstream turbine's consensus wind direction, nacelle wind speed and power, both

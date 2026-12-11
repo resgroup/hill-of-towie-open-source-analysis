@@ -54,6 +54,7 @@ dev = [
 ]
 wake-model-challenge = [
     "floris>=4.7",
+    "kagglehub>=1.0.2",
 ]
 
 [project.urls]
@@ -103,6 +104,10 @@ ignore = [
     "RUF001", "RUF002",  # ambiguous unicode ok (greek letters in titles)
     "RUF059",  # unused unpacked variable ok
     "TC002",  # typing-only third-party imports ok
+]
+"scripts/**/kaggle_*_notebook.py" = [
+    "E402",  # imports after the install cell
+    "B018",  # a cell's last expression is its displayed output
 ]
 "tests/**/*.py" = [
     "S101", # allow `assert`

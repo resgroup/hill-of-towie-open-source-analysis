@@ -1,4 +1,4 @@
-"""Worked example: a Hill of Towie wake steering challenge submission from the public FLORIS model.
+"""Worked example: a Wakes in the Wild submission from the public FLORIS model.
 
 For every scoring period it uses only the upstream turbine's fastlog, as a participant has:
 
@@ -113,6 +113,30 @@ def fit_k(*, minute_df: pd.DataFrame, wtg: str, fmodel: FlorisModel, turbine_nam
     return k
 
 
+def predict_pair(
+    pair: TurbinePair, *, minute_df: pd.DataFrame, k: float, fmodel: FlorisModel, turbine_names: list[str]
+) -> pd.DataFrame:
+    """Return the value columns predicted for every minute of ``minute_df``, as from ``period_minute_df``.
+
+    The LOS columns are empty unless the pair has the LiDAR.
+    """
+    yaw = yaw_angles_for(
+        df=minute_df, turbine_names=turbine_names, wtg=pair.upstream, misalignment_col=UPSTREAM_YAW_MISALIGNMENT_COL
+    )
+    power = run_floris_minutes(fmodel, turbine_names=turbine_names, df=minute_df, k=k, yaw_angles=yaw)
+    predictions = pd.DataFrame(index=minute_df.index, columns=[DOWNSTREAM_POWER_COL, LEFT_LOS_COL, RIGHT_LOS_COL])
+    predictions = predictions.astype(float)
+    predictions[DOWNSTREAM_POWER_COL] = power[pair.downstream].to_numpy()
+    if pair.lidar:
+        lidar_df = minute_df.assign(**{f"{pair.downstream}_yaw_position": minute_df["wd"]})
+        los = modelled_los_minutes(
+            fmodel, turbine_names=turbine_names, df=lidar_df, k=k, yaw_angles=yaw, lidar_wtg=pair.downstream
+        )
+        predictions[LEFT_LOS_COL] = los[(LOS_RANGE_M, HUB_HEIGHT_M, "Left")].to_numpy()
+        predictions[RIGHT_LOS_COL] = los[(LOS_RANGE_M, HUB_HEIGHT_M, "Right")].to_numpy()
+    return predictions
+
+
 def make_example_submission(*, fastlog_dirs: list[Path], metadata_df: pd.DataFrame) -> pd.DataFrame:
     """Return a submission, indexed and ordered like ``scoring.submission_template()``."""
     fmodel, turbine_names = load_hot_floris_model(metadata_df)
@@ -127,18 +151,9 @@ def make_example_submission(*, fastlog_dirs: list[Path], metadata_df: pd.DataFra
         k = fit_k(minute_df=pd.concat(minute_dfs.values()), wtg=wtg, fmodel=fmodel, turbine_names=turbine_names)
         for pair in pairs:
             df = pd.concat([minute_df for (name, _), minute_df in minute_dfs.items() if name == pair.name])
-            yaw = yaw_angles_for(
-                df=df, turbine_names=turbine_names, wtg=wtg, misalignment_col=UPSTREAM_YAW_MISALIGNMENT_COL
-            )
-            power = run_floris_minutes(fmodel, turbine_names=turbine_names, df=df, k=k, yaw_angles=yaw)
-            submission.loc[df.index, DOWNSTREAM_POWER_COL] = power[pair.downstream].to_numpy()
-            if pair.lidar:
-                lidar_df = df.assign(**{f"{pair.downstream}_yaw_position": df["wd"]})
-                los = modelled_los_minutes(
-                    fmodel, turbine_names=turbine_names, df=lidar_df, k=k, yaw_angles=yaw, lidar_wtg=pair.downstream
-                )
-                submission.loc[df.index, LEFT_LOS_COL] = los[(LOS_RANGE_M, HUB_HEIGHT_M, "Left")].to_numpy()
-                submission.loc[df.index, RIGHT_LOS_COL] = los[(LOS_RANGE_M, HUB_HEIGHT_M, "Right")].to_numpy()
+            predictions = predict_pair(pair, minute_df=df, k=k, fmodel=fmodel, turbine_names=turbine_names)
+            value_cols = list(predictions.columns) if pair.lidar else [DOWNSTREAM_POWER_COL]
+            submission.loc[df.index, value_cols] = predictions[value_cols].to_numpy()
     return submission
 
 

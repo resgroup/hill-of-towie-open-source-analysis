@@ -1,4 +1,4 @@
-"""Build the private solution file of the Hill of Towie wake steering challenge on Kaggle.
+"""Build the private solution file of the Wakes in the Wild wake steering challenge on Kaggle.
 
 Kaggle scores a submission against a solution CSV with the submission's rows, matched by ``row_id``. Each row has
 a ``Usage`` of ``Public`` or ``Private``, the leaderboard it counts for. Whole scoring periods are public or

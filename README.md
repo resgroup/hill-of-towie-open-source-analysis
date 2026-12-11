@@ -14,7 +14,7 @@ This repo contains analysis and helper functions to:
 - estimate energy uplift thanks to upgrades using the [wind-up](https://github.com/resgroup/wind-up) library
 - ad-hoc analysis of the [Dynamic Yaw](https://www.res-group.com/digital-solutions/dynamic-yaw/) trial, including wake-steering event finding and LiDAR analysis.
 
-**New to the dataset?** Field definitions, reference frames and known data quality issues are
+**New to the dataset?** Field definitions, reference frames and data notes are
 documented in `Hill_of_Towie_data_dictionary.md` in the
 [Zenodo data pack](https://zenodo.org/records/25017004).
 
@@ -43,8 +43,8 @@ A presentation explaining Dynamic Yaw and the analysis in this repo is available
 The folder `scripts/wfc_analysis_2026` analyses the energy uplift from the
 [Dynamic Yaw](https://www.res-group.com/digital-solutions/dynamic-yaw/) **(DY)** controller trial at Hill of Towie. DY combines two control features which both provide energy uplift in different ways:
 
-- **Wake Steering (WS)** — selected upwind turbines steer to
-  deflect their wake away from a downwind partner. The controller applies a non-zero
+- **Wake Steering (WS)** — selected upstream turbines apply a yaw offset to
+  deflect their wake away from a downstream turbine. The controller applies a non-zero
   wake-steering offset only when the wind direction falls inside one of the pre-defined
   steering windows in `controller_config/wake-steering-lookup.csv`.
 - **Collective Control (CC)** — every controlled turbine gets an improved wind direction signal based on pooled information from all turbines. This helps the turbine ignore turbulence when deciding whether to yaw or not, which can reduce yaw activity and increase energy yield. This is also essential for steering turbines to mitigate sensor bias during the steer.
@@ -105,7 +105,7 @@ long-term steering schedule will spend in each mode. The combination gives:
 
 - **AEP uplift P50: +0.7%**, σ = 0.4%, P95 = 0.0%
 - Long-term yaw-activity change: **−2.4%** wind farm average, with an individual
-  turbine maximum of **+8.1%** on T03 (the most actively-steered turbine).
+  turbine maximum of **+8.1%** on T03 (the turbine that applies yaw offsets most often).
 
 ### `scripts/wfc_analysis_2026` also includes:
 
@@ -128,8 +128,8 @@ Note any analysis can be run without running the others, e.g. you do not need to
 The script `scripts/uplift_analysis_2025/northing.py` calculates the northing corrections saved to
 `scripts/uplift_analysis_2025/wind_up_config/northing/optimized_northing_corrections.yaml` and used in subsequent analyses. The plot
 below shows the circular difference of ERA5 wind direction to each turbine's yaw direction before the northing
-correction. The turbine north calibrations are apparently often wrong, which means the northing correction is quite
-important.
+correction. A turbine's own north reference can jump or drift over time, so the northing correction matters for
+any analysis that uses yaw direction.
 
 ![northing error vs reanalysis_wd before northing](https://github.com/user-attachments/assets/aaf1e4c6-dc10-4c59-9281-1051128464af)
 
@@ -159,9 +159,11 @@ which used the Hill of Towie open dataset.
 `solution_using_wind_up.py` needs a few extra packages that are not in the locked environment;
 see its docstring.
 
-`scripts/wake_model_challenge_2026` is for an upcoming Hill of Towie wake steering challenge: the
-[participant instructions](scripts/wake_model_challenge_2026/README.md), the scorer and a FLORIS worked example
-built from public information only. Its dependencies are in the `wake-model-challenge` group:
+`scripts/wake_model_challenge_2026` is for the
+[Wakes in the Wild](https://www.kaggle.com/competitions/wakes-in-the-wild) wake steering challenge, whose Kaggle
+page has the participant instructions. The folder has a [README](scripts/wake_model_challenge_2026/README.md) on
+the 1 Hz data and the `hot-open` package, the scorer and a FLORIS worked example built from public information
+only. Its dependencies are in the `wake-model-challenge` group:
 
 ```commandline
 uv sync --group wake-model-challenge

@@ -367,3 +367,9 @@ result = fill_sample(sample, submission)
 result.to_csv("submission.csv", index=False, lineterminator="\n")
 print(f"wrote submission.csv: {len(result)} rows")
 result.head()
+
+# %% [markdown]
+# The LiDAR columns are filled only where T07 is downstream (T03 → T07); elsewhere they stay empty.
+
+# %%
+result[result["pair"].str.endswith("T07")].head()

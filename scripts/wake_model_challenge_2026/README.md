@@ -235,8 +235,8 @@ frames and on the fastlog. The parts that matter here:
 
 The loaders in this repository download what they need from Zenodo on first use (several GB for the fastlog).
 
-The wake steering toggle is the tag `computed_driver_post_processed_toggle_state`: 1 when the DY controller is in
-charge (wake steering allowed) and 0 when it is not.
+The wake steering toggle is the tag `computed_driver_post_processed_toggle_state`: 1 when the Dynamic Yaw (DY)
+controller is active (controlled, wake steering enabled) and 0 when it is not (baseline).
 
 ### Loading the 1 Hz data
 
@@ -349,7 +349,7 @@ The station number is the turbine number plus 2304509.
 - The neighbouring days are there because most tags are logged only when they change. The day before is needed to
   know a tag's value at midnight, and the day after makes a load that runs a few minutes past midnight complete.
 - **The other three DY tags are not included.** The toggle, the wake steering yaw offset and the yaw target are
-  left out: the wake responds to the achieved yaw misalignment, not to the command.
+  left out: the wake responds to the achieved yaw misalignment, not to the target yaw offset.
 
 The second folder, `lidar_data/timeseries/<unit>/`, is in the layout of the datapack's `lidar_data` and holds
 LiDAR data on the inflow of two of the upstream turbines. The files are whole UTC days: every day that a period,
@@ -433,24 +433,25 @@ With `lead=` or `trail=` the `in_period` column marks the submission minutes and
 | `Wtc_TDI_GenState_GenState` | Generator state; `LargeOnGrd` in normal production. Not used by the scorer or by `make_minute_df`. | yes |
 | `computed_core_post_processed_core_wake_steering_offset_degrees` | Wake steering yaw offset the controller computes. Positive is counter-clockwise seen from above. Zero when it wants no steering. It is computed on toggle-off minutes too, but only acted on when the toggle is on. | no |
 | `computed_driver_post_processed_yaw_target_degrees` | Yaw target including the wake steering yaw offset. In the turbine's own north frame, not true north. | no |
-| `computed_driver_post_processed_toggle_state` | 1 when the DY controller is in charge, 0 when it is not. | no |
+| `computed_driver_post_processed_toggle_state` | 1 when the DY controller is active (controlled), 0 when it is not (baseline). | no |
 
 Tags ending `_true_degrees` are relative to true north: the controller constantly refines each turbine's north
 calibration over time, to correct jumps or drifts in the turbine's own north reference. Turbine frame tags
 (`YawPos_Value`, `AcWindDr_Value`, the yaw target) are in the turbine's own north frame.
 
-**Yaw misalignment** here means yaw direction minus consensus wind direction, wrapped to ±180°. It is positive
-when the rotor is turned clockwise (seen from above) from the wind. The wake steering yaw offset tag has the
-opposite sign convention, so a commanded offset of +10° shows up as a misalignment of about −10°, and the achieved
-yaw follows the command through the turbine's normal discrete yaw movements. `hot_open.wake_model_challenge.minute_data.make_minute_df` computes the
+**Yaw misalignment** here means yaw direction minus consensus wind direction, wrapped to ±180°: it is the achieved
+yaw offset. It is positive when the rotor is turned clockwise (seen from above) from the wind, which deflects the
+wake to the left, looking downwind. The wake steering yaw offset tag has the opposite sign convention (positive
+counter-clockwise, as in FLORIS), so a target offset of +10° shows up as a misalignment of about −10°, and the
+achieved yaw follows the target through the turbine's normal discrete yaw movements. `hot_open.wake_model_challenge.minute_data.make_minute_df` computes the
 per-minute misalignment this way.
 
 ## The ZXTM LiDAR on T07
 
 The ZXTM is a continuous-wave LiDAR on T07's nacelle. It scans a cone of 15° half-angle around T07's rotor axis
 and turns with the nacelle, so where it looks depends on T07's yaw direction, which you do not have in the
-T03 → T07 periods and which will not be released for them: you have to assume where the ZXTM points. T07 does not
-steer in the T03 → T07 periods, so it follows the wind with its normal yaw control; the FLORIS example assumes T07
+T03 → T07 periods and which will not be released for them: you have to assume where the ZXTM points. T07 applies
+no yaw offsets in the T03 → T07 periods, so it follows the wind with its normal yaw control; the FLORIS example assumes T07
 faces T03's wind direction. Geometry, as confirmed by ZX Lidars and coded in `hot_open.wake_model_challenge.zxtm`:
 
 - The cone axis is horizontal (the instrument corrects for tilt and roll) and starts at the optical head, 3.2 m
@@ -467,7 +468,8 @@ faces T03's wind direction. Geometry, as confirmed by ZX Lidars and coded in `ho
 - An LOS speed is the wind speed component along the beam, about 15° off the axis, reported as a magnitude.
   Plot the measured L−R against wind direction in the datapack to see where the wake crosses from one beam to the
   other.
-- The ZXTM measures one range at a time, about 5 s at each of its six ranges in turn, so the 126 m range is
+- The ZXTM measures one range at a time, about 5 s at each of its six ranges in turn (10, 48, 64, 85, 126 and
+  208 m; the minute tables leave out 10 m), so the 126 m range is
   measured for only about 10 s of each minute, in about two stays. Each high-resolution (`Wind_` file) row is a rolling
   mean of about 3 s of scans, so the rows of one stay are near copies of each other, and the first row of a stay
   is usually flagged invalid.
@@ -546,9 +548,12 @@ positions: if the datapack is not there it downloads the turbine metadata and th
 | T07 → T04 | copy upstream | 0.413 | 1,878 | - | - |
 | T07 → T04 | FLORIS example | 0.311 | 1,878 | - | - |
 
-These are the RMSE terms before they are divided by 0.4 and 20 (pp is percentage points). On T03 → T07 power the
-FLORIS example scores slightly worse than copying the upstream turbine. It is better on the other two pairs and
-on L−R, where the copy has no left-right difference at all.
+These are the RMSE terms before they are divided by 0.4 and 20 (pp is percentage points). The FLORIS example is
+better than the copy on T11 → T14, T07 → T04 and L−R, where the copy has no left-right difference at all. On
+T03 → T07 power the two are level. The scored window, 206° to 222°, runs from full wake to no wake: towards 222°
+T07 is out of T03's wake and in the training data makes as much power as T03 or more, so the wind at the two
+turbines differs by more than the wake. A model of the T03 wake alone does not hold that difference, and it is
+worth modelling.
 
 For T07 → T08 the script prints a second table from `score_training_10min`, the approximate 10-minute check. The
 FLORIS example is run on every minute of a block and averaged to 10 minutes:

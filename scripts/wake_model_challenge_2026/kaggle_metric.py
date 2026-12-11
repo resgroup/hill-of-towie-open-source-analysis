@@ -1,4 +1,4 @@
-"""Kaggle metric of the Hill of Towie wake steering challenge.
+"""Kaggle metric of the Wakes in the Wild wake steering challenge.
 
 This file is pasted whole into the competition's metric notebook on Kaggle, so it needs only pandas and numpy and
 repeats the constants of ``hot_open.wake_model_challenge.scoring``; a test keeps the two the same. ``score`` gives

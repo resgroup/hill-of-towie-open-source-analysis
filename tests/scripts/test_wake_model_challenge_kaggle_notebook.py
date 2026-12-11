@@ -19,6 +19,9 @@ from hot_open.wake_model_challenge.scoring import (
 )
 from scripts.wake_model_challenge_2026.copy_upstream_submission import copy_upstream_submission
 
+pytest.importorskip("kagglehub")
+pytest.importorskip("floris")
+
 NOTEBOOK_DIR = Path(__file__).parents[2] / "scripts" / "wake_model_challenge_2026"
 
 
@@ -103,6 +106,17 @@ def test_floris_notebook_puts_the_example_predictions_in_the_sample(tmp_path: Pa
     assert pd.read_csv(path)["row_id"].tolist() == sample["row_id"].tolist()
 
 
+@pytest.mark.parametrize(
+    ("pair_name", "col"), [("T11->T14", "downstream_power_kW"), ("T03->T07", "zxtm_126m_left_los_ms")]
+)
+def test_floris_notebook_refuses_a_missing_scored_value(pair_name: str, col: str) -> None:
+    """A NaN in a scored cell must not be written as 0: it would be scored as a prediction of zero."""
+    predictions = copy_upstream_submission(_test_table().query("in_period"))
+    predictions.loc[predictions.index[predictions["pair"].eq(pair_name)][0], col] = np.nan
+    with pytest.raises(ValueError, match=f"predictions of {col} are missing"):
+        fill_sample(pd.read_csv(TEMPLATE_PATH), predictions)
+
+
 def test_floris_notebook_refuses_predictions_on_other_minutes() -> None:
     """Predictions in another order would put each value on the wrong row id."""
     predictions = copy_upstream_submission(_test_table().query("in_period")).iloc[::-1]
@@ -129,7 +143,7 @@ def _training_table(pair_name: str, *, n: int = 3000) -> pd.DataFrame:
         },
         index=index,
     )
-    table.loc[table.index[:5], "upstream_power_kW"] = 1.0  # tiny upstream power: capped errors
+    table.loc[table.index[:5], "upstream_power_kW"] = 1.0  # below the upstream power threshold: never scored
     return table
 
 

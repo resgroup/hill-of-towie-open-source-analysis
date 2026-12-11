@@ -27,15 +27,12 @@ import sys
 import tempfile
 from pathlib import Path
 
-import kagglehub
-import matplotlib.pyplot as plt
-import numpy as np
-import pandas as pd
-
 COMPETITION = "wakes-in-the-wild"
 REPO_URL = "https://github.com/resgroup/hill-of-towie-open-source-analysis"
 REPO_REF = "main"
 VALUE_COLS = ["downstream_power_kW", "zxtm_126m_left_los_ms", "zxtm_126m_right_los_ms"]
+LIDAR_PAIR = "T03->T07"
+TOGGLE_LABELS = {"off": "baseline (toggle off)", "on": "controlled (toggle on)"}
 # outside the working folder, so the notebook's output is only submission.csv
 WORK_DIR = Path(tempfile.gettempdir()) / "hill-of-towie"
 
@@ -51,31 +48,11 @@ def install_repository(ref: str = REPO_REF) -> None:
     sys.path.insert(0, str(clone))
 
 
-def fill_sample(sample: pd.DataFrame, predictions: pd.DataFrame) -> pd.DataFrame:
-    """Return ``sample`` with its value columns from ``predictions``, indexed by UTC minute in the sample's order."""
-    times = pd.DatetimeIndex(pd.to_datetime(sample["timestamp_utc"], utc=True, format="ISO8601"))
-    if not times.equals(pd.DatetimeIndex(predictions.index)):
-        msg = "the predictions' minutes are not sample_submission.csv's rows"
-        raise ValueError(msg)
-    submission = sample.copy()
-    for col in VALUE_COLS:
-        # LOS predictions exist only in T03 -> T07 rows; the other rows need a number but are not scored
-        submission[col] = predictions[col].fillna(0.0).to_numpy()
-    return submission
-
-
-def binned_median(x: pd.Series, y: pd.Series, *, bin_width: float = 2.0, min_count: int = 20) -> pd.Series:
-    """Median of ``y`` in bins of ``x``, by bin centre; bins with under ``min_count`` values are dropped."""
-    centres = (x / bin_width).round() * bin_width
-    grouped = y.groupby(centres)
-    return grouped.median()[grouped.count() >= min_count]
-
-
-plt.rcParams.update({"figure.dpi": 110, "axes.grid": True, "grid.alpha": 0.3})
-logging.basicConfig(level=logging.INFO, format="%(message)s", force=True)  # the example's steps log what they do
-
 # %% [markdown]
 # ## 1. Install the repository and FLORIS
+#
+# The install comes before pandas, numpy and matplotlib are imported, so the versions pip settles on are the ones
+# in use.
 
 # %%
 # a fresh cache: the fastlog cache is keyed without its folder, so it must not hold another copy of these days
@@ -87,6 +64,10 @@ except ImportError:  # not run from a clone of the repository, as on Kaggle
     import scripts.wake_model_challenge_2026.example_submission as example
 
 import floris
+import kagglehub
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
 from floris.flow_visualization import visualize_cut_plane
 
 from hot_open.parquet_io import read_parquet
@@ -105,6 +86,39 @@ from hot_open.wake_model_challenge.truth import training_truth_from_minutes
 from hot_open.wake_model_challenge.zxtm import read_zxtm_minute_means
 from scripts.wake_model_challenge_2026.baseline_training_scores import copy_upstream_predictions, floris_predictions
 from scripts.wake_model_challenge_2026.hot_floris import load_hot_floris_model, run_floris
+
+
+def fill_sample(sample: pd.DataFrame, predictions: pd.DataFrame) -> pd.DataFrame:
+    """Return ``sample`` with its value columns from ``predictions``, indexed by UTC minute in the sample's order.
+
+    Raise if a scored value is missing: only the LOS cells outside T03 -> T07, which are not scored, are set to 0.
+    """
+    times = pd.DatetimeIndex(pd.to_datetime(sample["timestamp_utc"], utc=True, format="ISO8601"))
+    if not times.equals(pd.DatetimeIndex(predictions.index)):
+        msg = "the predictions' minutes are not sample_submission.csv's rows"
+        raise ValueError(msg)
+    submission = sample.copy()
+    lidar_rows = sample["pair"].eq(LIDAR_PAIR).to_numpy()
+    for col in VALUE_COLS:
+        values = predictions[col].to_numpy(dtype=float)
+        if col != "downstream_power_kW":
+            values = np.where(lidar_rows | ~np.isnan(values), values, 0.0)
+        if np.isnan(values).any():
+            msg = f"{int(np.isnan(values).sum())} predictions of {col} are missing"
+            raise ValueError(msg)
+        submission[col] = values
+    return submission
+
+
+def binned_median(x: pd.Series, y: pd.Series, *, bin_width: float = 2.0, min_count: int = 20) -> pd.Series:
+    """Median of ``y`` in bins of ``x``, by bin centre; bins with under ``min_count`` values are dropped."""
+    centres = (x / bin_width).round() * bin_width
+    grouped = y.groupby(centres)
+    return grouped.median()[grouped.count() >= min_count]
+
+
+plt.rcParams.update({"figure.dpi": 110, "axes.grid": True, "grid.alpha": 0.3})
+logging.basicConfig(level=logging.INFO, format="%(message)s", force=True)  # the example's steps log what they do
 
 print(f"FLORIS {floris.__version__}")
 data_dir = Path(kagglehub.competition_download(COMPETITION))
@@ -266,8 +280,8 @@ pd.DataFrame(
 ).T
 
 # %% [markdown]
-# Measured against modelled T07 power on the scored minutes, and the power ratio by wind direction with the
-# wake steering toggle off and on. Measured: points; FLORIS: lines.
+# Measured against modelled T07 power on the scored minutes, and the power ratio by wind direction on baseline
+# (toggle off) and controlled (toggle on) minutes. Measured: points; FLORIS: lines.
 
 # %%
 scored = train[mask["power"]]
@@ -278,13 +292,13 @@ axes[0].plot([0, 2300], [0, 2300], color="black", linewidth=0.8)
 axes[0].set_xlabel("measured T07 power [kW]")
 axes[0].set_ylabel("FLORIS T07 power [kW]")
 axes[0].set_aspect("equal")
-for ax, toggle in zip(axes[1:], ("off", "on"), strict=True):
+for ax, (toggle, label) in zip(axes[1:], TOGGLE_LABELS.items(), strict=True):
     rows = scored[scored[f"upstream_toggle_{toggle}"]]
     measured = binned_median(rows["wd"], rows["downstream_power_kW"] / rows["upstream_power_kW"], bin_width=1)
     model = binned_median(rows["wd"], modelled[rows.index] / rows["upstream_power_kW"], bin_width=1)
     ax.plot(measured.index, measured.to_numpy(), "o", label="measured")
     ax.plot(model.index, model.to_numpy(), label="FLORIS")
-    ax.set_title(f"toggle {toggle}: {len(rows):,} minutes")
+    ax.set_title(f"{label}: {len(rows):,} minutes")
     ax.set_xlabel("wind direction [°]")
     ax.set_ylabel("T07 / T03 power [-]")
     ax.legend()
@@ -292,8 +306,8 @@ fig.tight_layout()
 plt.show()
 
 # %% [markdown]
-# With default parameters FLORIS predicts a deeper T07 wake than measured, with the toggle off and on: tuning the
-# wake recovery to the training data is the obvious first improvement.
+# The wake parameters here are FLORIS defaults, not tuned to this site: tuning the wake recovery to the training
+# data, on baseline and on controlled minutes, is the obvious first improvement.
 #
 # The ZXTM's left-right difference at 126 m by wind direction, measured and modelled. The model assumes T07 faces
 # T03's wind direction, because T07's yaw is not given for the T03 → T07 scoring periods.
@@ -308,14 +322,14 @@ def lr_pct(df: pd.DataFrame) -> pd.Series:
 
 
 fig, axes = plt.subplots(1, 2, figsize=(12, 4), sharey=True)
-for ax, toggle in zip(axes, ("off", "on"), strict=True):
+for ax, (toggle, label) in zip(axes, TOGGLE_LABELS.items(), strict=True):
     rows = lidar[lidar[f"upstream_toggle_{toggle}"]]
     measured = binned_median(rows["wd"], lr_pct(rows), bin_width=1)
     model = binned_median(rows["wd"], lr_pct(floris_train.loc[rows.index]), bin_width=1)
     ax.plot(measured.index, measured.to_numpy(), "o", label="measured")
     ax.plot(model.index, model.to_numpy(), label="FLORIS")
     ax.axhline(0, color="black", linewidth=0.8)
-    ax.set_title(f"ZXTM L−R, toggle {toggle}")
+    ax.set_title(f"ZXTM L−R, {label}")
     ax.set_xlabel("wind direction [°]")
 axes[0].set_ylabel("L−R [%]")
 axes[0].legend()
@@ -370,7 +384,7 @@ result.head()
 
 # %% [markdown]
 # The LiDAR columns are predicted only where T07 is downstream (T03 → T07). Every row needs a number, so the other
-# pairs' rows get 0 there; those cells are not scored.
+# pairs' rows get 0 there; those cells are not scored. A missing value anywhere else is an error.
 
 # %%
 result[result["pair"].str.endswith("T07")].head()

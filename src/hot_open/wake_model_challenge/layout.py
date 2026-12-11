@@ -1,4 +1,4 @@
-"""Turbine layout coordinates for the Hill of Towie wake steering challenge."""
+"""Turbine layout coordinates for the Wakes in the Wild wake steering challenge."""
 
 import numpy as np
 import numpy.typing as npt

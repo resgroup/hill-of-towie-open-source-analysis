@@ -1,4 +1,4 @@
-"""Assemble the scoring-day data packs of the Hill of Towie wake steering challenge from a full fastlog Filestore.
+"""Assemble the scoring-day data packs of the Wakes in the Wild wake steering challenge from a full fastlog Filestore.
 
 Two packs are written under ``--out``, each with a ``manifest.csv`` (relative path, size, sha256) so that packs
 made on two machines can be compared:
@@ -109,7 +109,7 @@ PARTICIPANT_LIDARS = {"T07": (ZXTM_UNIT_ID, ZXTM_FILE_PREFIXES), "T11": (ZX300_U
 PARTICIPANT_LIDAR_MARGIN = MAX_LEAD + LOAD_MARGIN
 MANIFEST_NAME = "manifest.csv"
 README_NAME = "README.md"
-INSTRUCTIONS_URL = "https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/scripts/wake_model_challenge_2026/README.md"
+INSTRUCTIONS_URL = "https://www.kaggle.com/competitions/wakes-in-the-wild"
 LIDAR_DESCRIPTIONS = {
     ZXTM_UNIT_ID: "the ZXTM nacelle LiDAR on T07, high-resolution and 10-minute files. T07 is the upstream turbine "
     "in these periods, so it measures the wind arriving at T07",
@@ -299,9 +299,9 @@ def participant_readme(pairs: Sequence[TurbinePair] = PAIRS, *, lidar_units: Col
     ]
     upstream_wtgs = list(dict.fromkeys(pair.upstream for pair in pairs))
     lines = [
-        "# Hill of Towie wake steering challenge: scoring-day inputs",
+        "# Wakes in the Wild: scoring-day inputs",
         "",
-        f"These are the inputs for the scoring periods. The participant instructions are at {INSTRUCTIONS_URL}",
+        f"These are the inputs for the scoring periods of the challenge at {INSTRUCTIONS_URL}",
         "",
         "## `turbine_fastlog/Filestore/FL/HOT/<station>/<date>/`",
         "",

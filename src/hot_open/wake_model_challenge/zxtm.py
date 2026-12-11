@@ -1,4 +1,4 @@
-"""ZXTM nacelle LiDAR geometry and minute means for the Hill of Towie wake steering challenge.
+"""ZXTM nacelle LiDAR geometry and minute means for the Wakes in the Wild wake steering challenge.
 
 ``probe_points`` gives the position and mean beam of every ZXTM value in farm coordinates, for any wake model to
 sample; ``los_magnitude`` projects a horizontal wind onto those beams. ``zxtm_minute_means`` averages the measured

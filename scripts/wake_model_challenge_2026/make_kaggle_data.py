@@ -1,4 +1,4 @@
-"""Build the participant data files of the Hill of Towie wake steering challenge on Kaggle.
+"""Build the participant data files of the Wakes in the Wild wake steering challenge on Kaggle.
 
 The files are pre-built minute tables, so a participant can start modelling without loading any 1 Hz fastlog.
 They hold exactly what ``hot_open.wake_model_challenge`` computes from the public datapack and from the

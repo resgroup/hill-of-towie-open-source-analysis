@@ -13,8 +13,9 @@
 # 6. The scoring periods
 # 7. Write the submission
 #
-# It needs only pandas, matplotlib and kagglehub. In a Kaggle notebook with the competition's data attached,
-# kagglehub reads the attached files; elsewhere it downloads them (accept the competition rules first).
+# It needs only pandas (with pyarrow, to read parquet), numpy, matplotlib and kagglehub. In a Kaggle notebook
+# with the competition's data attached, kagglehub reads the attached files; elsewhere it downloads them (accept
+# the competition rules first).
 
 # %%
 from pathlib import Path
@@ -144,9 +145,9 @@ train["T03->T07"].describe().T.round(2)
 # %% [markdown]
 # ## 2. One night of T03 → T07 data
 #
-# The wind blows from T03 towards T07 (about 209°) for much of this night, and the wake steering controller is
-# toggled on (shaded) and off. When the toggle is on, T03 is yawed off the wind and T07 sees less of its wake. The
-# ZXTM on T07 shows where the wake is: the beam on the wake's side sees the lower speed.
+# The wind blows from T03 towards T07 (about 209°) for much of this night, and wake steering is toggled on
+# (shaded, controlled) and off (baseline). In the controlled minutes T03 applies a yaw offset and T07 sees less of
+# its wake. The ZXTM on T07 shows where the wake is: the beam on the wake's side sees the lower speed.
 
 # %%
 night = train["T03->T07"].loc["2026-02-20 00:00":"2026-02-20 04:19"]
@@ -175,7 +176,7 @@ for ax in axes:
         alpha=0.12,
     )
     ax.legend(loc="upper right") if ax.get_legend_handles_labels()[0] else None
-axes[0].set_title("T03 → T07 on 2026-02-20 (green: wake steering toggle on)")
+axes[0].set_title("T03 → T07 on 2026-02-20 (green: controlled, wake steering toggle on)")
 fig.tight_layout()
 plt.show()
 
@@ -194,7 +195,7 @@ for ax, pair in zip(axes, TRAIN_PAIRS, strict=True):
     bearing, window = PAIRS[pair]["bearing"], PAIRS[pair]["window"]
     near = operating_minutes(table) & table["wd"].between(bearing - 40, bearing + 40)
     ratio = table["downstream_power_kW"] / table["upstream_power_kW"]
-    for label, mask in (("toggle off", table["upstream_toggle_off"]), ("toggle on", table["upstream_toggle_on"])):
+    for label, mask in (("baseline", table["upstream_toggle_off"]), ("controlled", table["upstream_toggle_on"])):
         curve = binned_median(table.loc[near & mask, "wd"], ratio[near & mask])
         ax.plot(curve.index, curve.to_numpy(), marker=".", label=label)
     ax.axvline(bearing, color="black", linestyle="--")
@@ -215,7 +216,7 @@ summary = pd.DataFrame(
         pair: {
             "minutes": len(table),
             "upstream_scored": int(table["upstream_scored"].sum()),
-            "toggle on (of those)": int((table["upstream_scored"] & table["upstream_toggle_on"]).sum()),
+            "controlled (of those)": int((table["upstream_scored"] & table["upstream_toggle_on"]).sum()),
             "mean power ratio": float(
                 (table["downstream_power_kW"] / table["upstream_power_kW"])[
                     table["upstream_scored"] & table["downstream_normal"].astype("boolean").fillna(value=False)
@@ -224,15 +225,15 @@ summary = pd.DataFrame(
         }
         for pair, table in train.items()
     }
-).T.astype({"minutes": int, "upstream_scored": int, "toggle on (of those)": int})
+).T.astype({"minutes": int, "upstream_scored": int, "controlled (of those)": int})
 summary.round(3)
 
 # %% [markdown]
 # ## 4. Wake steering in the training data
 #
-# Left: the upstream turbine's yaw misalignment by wind direction. With the toggle off it stays near zero; with
-# it on, T03 and T11 apply yaw offsets that change sign across the bearing, to deflect the wake away from the
-# downstream turbine. T07 does not steer in the training data.
+# Left: the upstream turbine's yaw misalignment by wind direction. In baseline minutes (toggle off) it stays near
+# zero; in controlled minutes (toggle on) T03 and T11 apply yaw offsets to deflect the wake away from the
+# downstream turbine. T07 applies no yaw offsets in the training data.
 #
 # Right: the ZXTM's left-right LOS difference on T07, which shows which side of T07's rotor T03's wake is on.
 
@@ -243,7 +244,7 @@ for ax, pair in zip(axes[:2], ["T03->T07", "T11->T14"], strict=True):
     table = train[pair]
     bearing = PAIRS[pair]["bearing"]
     near = operating_minutes(table) & table["wd"].between(bearing - 40, bearing + 40)
-    for label, mask in (("toggle off", table["upstream_toggle_off"]), ("toggle on", table["upstream_toggle_on"])):
+    for label, mask in (("baseline", table["upstream_toggle_off"]), ("controlled", table["upstream_toggle_on"])):
         curve = binned_median(table.loc[near & mask, "wd"], table.loc[near & mask, "upstream_yaw_misalignment_deg"])
         ax.plot(curve.index, curve.to_numpy(), marker=".", label=label)
     ax.axvline(bearing, color="black", linestyle="--")
@@ -254,7 +255,7 @@ for ax, pair in zip(axes[:2], ["T03->T07", "T11->T14"], strict=True):
 axes[0].legend()
 near = operating_minutes(t03) & t03["wd"].between(169, 249) & t03[LOS_COLS].notna().all(axis=1)
 lr = left_minus_right_pct(t03["zxtm_126m_left_los_ms"], t03["zxtm_126m_right_los_ms"])
-for label, mask in (("toggle off", t03["upstream_toggle_off"]), ("toggle on", t03["upstream_toggle_on"])):
+for label, mask in (("baseline", t03["upstream_toggle_off"]), ("controlled", t03["upstream_toggle_on"])):
     curve = binned_median(t03.loc[near & mask, "wd"], lr[near & mask])
     axes[2].plot(curve.index, curve.to_numpy(), marker=".", label=label)
 axes[2].axvline(PAIRS["T03->T07"]["bearing"], color="black", linestyle="--")

@@ -1,4 +1,4 @@
-"""Worked example: a Hill of Towie wake steering challenge submission from the public FLORIS model.
+"""Worked example: a Wakes in the Wild submission from the public FLORIS model.
 
 For every scoring period it uses only the upstream turbine's fastlog, as a participant has:
 

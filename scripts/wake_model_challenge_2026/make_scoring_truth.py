@@ -1,4 +1,4 @@
-"""Build the Hill of Towie wake steering challenge truth file for the scoring periods.
+"""Build the Wakes in the Wild wake steering challenge truth file for the scoring periods.
 
 The truth has one row per submission minute with the columns ``scoring.TRUTH_COLS``: the pair, the upstream
 turbine's consensus wind direction, nacelle wind speed and power, both turbines' normal-operation flags, the
@@ -70,7 +70,7 @@ def make_scoring_truth(*, fastlog_dirs: list[Path], lidar_dir: Path) -> pd.DataF
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Build the Hill of Towie wake steering challenge truth file.")
+    parser = argparse.ArgumentParser(description="Build the Wakes in the Wild wake steering challenge truth file.")
     parser.add_argument("--fastlog-dir", type=Path, action="append", dest="fastlog_dirs")
     parser.add_argument("--lidar-dir", type=Path, default=None)
     parser.add_argument("--out", type=Path, default=None)

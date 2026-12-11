@@ -1,5 +1,5 @@
 # %% [markdown]
-# # Hill of Towie wake model challenge: FLORIS worked example
+# # Wakes in the Wild: FLORIS worked example
 #
 # Runs the repository's FLORIS worked example
 # ([`example_submission.py`](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/scripts/wake_model_challenge_2026/example_submission.py))
@@ -23,7 +23,7 @@ from pathlib import Path
 import kagglehub
 import pandas as pd
 
-COMPETITION = "hill-of-towie-wind-turbine-wake-model-challenge"
+COMPETITION = "wakes-in-the-wild"
 REPO_URL = "https://github.com/resgroup/hill-of-towie-open-source-analysis"
 REPO_REF = "main"
 VALUE_COLS = ["downstream_power_kW", "zxtm_126m_left_los_ms", "zxtm_126m_right_los_ms"]

@@ -1,5 +1,5 @@
 # %% [markdown]
-# # Hill of Towie wake model challenge: copy the upstream turbine
+# # Wakes in the Wild: copy the upstream turbine
 #
 # The simplest valid submission: every minute's downstream power is the upstream turbine's power in that minute,
 # and both ZXTM LOS speeds are the upstream turbine's nacelle wind speed. There is no wake in it, so it is a format
@@ -15,7 +15,7 @@ from pathlib import Path
 import kagglehub
 import pandas as pd
 
-COMPETITION = "hill-of-towie-wind-turbine-wake-model-challenge"
+COMPETITION = "wakes-in-the-wild"
 LOS_COLS = ["zxtm_126m_left_los_ms", "zxtm_126m_right_los_ms"]
 
 

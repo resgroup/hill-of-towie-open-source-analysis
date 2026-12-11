@@ -1,4 +1,4 @@
-# Hill of Towie wake steering challenge: participant instructions
+# Wakes in the Wild: Hill of Towie wake steering challenge instructions
 
 Hill of Towie (HOT) is a 21-turbine wind farm in Scotland where some turbines steer their wakes away from a
 downstream neighbour by yawing off the wind. The challenge is to predict what a downstream turbine does (and
@@ -99,7 +99,7 @@ unsteered wake only.
 ### Scoring-day inputs
 
 The scoring-day inputs are the `scoring_day_inputs` folder on the
-[challenge's Kaggle page](https://www.kaggle.com/competitions/hill-of-towie-wind-turbine-wake-model-challenge/data).
+[challenge's Kaggle page](https://www.kaggle.com/competitions/wakes-in-the-wild/data).
 You only need them for tags or averaging that the [pre-built minute tables](#pre-built-minute-tables) on the same
 page do not hold.
 
@@ -507,7 +507,7 @@ negative. The two LOS columns are ignored in the other pairs' rows. Extra column
 scorer.
 
 Submit the file on the
-[challenge's Kaggle page](https://www.kaggle.com/competitions/hill-of-towie-wind-turbine-wake-model-challenge).
+[challenge's Kaggle page](https://www.kaggle.com/competitions/wakes-in-the-wild).
 Kaggle wants the six columns and no empty cell, so put a number such as 0 in the LOS columns of the other
 pairs' rows. To check a file before sending it:
 

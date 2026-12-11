@@ -65,7 +65,11 @@ def _test_table() -> pd.DataFrame:
         },
         index=pairs.index,
     )
-    lead = minutes.iloc[[0]].set_axis(minutes.index[:1] - pd.Timedelta(minutes=1)).assign(in_period=False)
+    lead = (
+        minutes.iloc[[0]]
+        .set_axis(pd.DatetimeIndex(minutes.index[:1]) - pd.Timedelta(minutes=1))
+        .assign(in_period=False)
+    )
     return pd.concat([lead, minutes])
 
 

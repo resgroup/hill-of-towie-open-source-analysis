@@ -159,9 +159,11 @@ which used the Hill of Towie open dataset.
 `solution_using_wind_up.py` needs a few extra packages that are not in the locked environment;
 see its docstring.
 
-`scripts/wake_model_challenge_2026` is for an upcoming Hill of Towie wake steering challenge: the
-[participant instructions](scripts/wake_model_challenge_2026/README.md), the scorer and a FLORIS worked example
-built from public information only. Its dependencies are in the `wake-model-challenge` group:
+`scripts/wake_model_challenge_2026` is for the
+[Wakes in the Wild](https://www.kaggle.com/competitions/wakes-in-the-wild) wake steering challenge, whose Kaggle
+page has the participant instructions. The folder has a [README](scripts/wake_model_challenge_2026/README.md) on
+the 1 Hz data and the `hot-open` package, the scorer and a FLORIS worked example built from public information
+only. Its dependencies are in the `wake-model-challenge` group:
 
 ```commandline
 uv sync --group wake-model-challenge

@@ -6,8 +6,8 @@
 # check and a floor to beat, not a model.
 #
 # It needs only pandas and kagglehub. In a Kaggle notebook with the competition's data attached, kagglehub reads the
-# attached files; elsewhere it downloads them (accept the competition rules first). The participant instructions
-# are in the [repository](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/scripts/wake_model_challenge_2026/README.md).
+# attached files; elsewhere it downloads them (accept the competition rules first). The competition's Overview,
+# Evaluation and Data pages describe the task, the scoring and the files.
 
 # %%
 from pathlib import Path

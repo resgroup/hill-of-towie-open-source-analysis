@@ -7,7 +7,7 @@
 # uses only the upstream turbine's 1 Hz data: FLORIS gets the upstream turbine's wind speed (scaled by a fitted `k`),
 # wind direction and turbulence intensity, and its measured yaw misalignment, and predicts the downstream turbine's
 # power and, for T03 -> T07, the ZXTM LOS speeds. See the
-# [participant instructions](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/scripts/wake_model_challenge_2026/README.md#worked-example-floris)
+# [repository README](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/scripts/wake_model_challenge_2026/README.md#worked-example-floris)
 # for the method.
 #
 # The example is not in the `hot-open` package, so the notebook clones the repository and installs it with FLORIS:

@@ -495,7 +495,7 @@ write_submission(submission, Path("submission.csv"))  # validates, then writes
 ```
 
 The first run takes a minute or two to read the scoring-day inputs, depending on the machine and the disk.
-[`kaggle_copy_upstream_notebook.py`](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/scripts/wake_model_challenge_2026/kaggle_copy_upstream_notebook.py) does the same from the Kaggle tables, with pandas alone.
+[`kaggle_copy_upstream_notebook.py`](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/scripts/wake_model_challenge_2026/kaggle_copy_upstream_notebook.py) does the same from the Kaggle tables, with pandas alone, after a tour of the training data with plots.
 
 ## Worked example: FLORIS
 

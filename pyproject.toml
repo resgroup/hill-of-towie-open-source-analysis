@@ -105,6 +105,10 @@ ignore = [
     "RUF059",  # unused unpacked variable ok
     "TC002",  # typing-only third-party imports ok
 ]
+"scripts/**/kaggle_*_notebook.py" = [
+    "E402",  # imports after the install cell
+    "B018",  # a cell's last expression is its displayed output
+]
 "tests/**/*.py" = [
     "S101", # allow `assert`
     "PLR2004", # allow magic values

@@ -9,7 +9,6 @@ from hot_open.wake_model_challenge.minute_data import (
     ACT_LIMIT_COL,
     IN_PERIOD_COL,
     MAX_LEAD,
-    MIN_ACT_LIMIT_HEADROOM_KW,
     MINUTE_TAGS,
     PERIOD_START_COL,
     POWER_COL,
@@ -174,12 +173,12 @@ def test_normal_minutes_need_the_power_reduction_flag_clear_every_second(wtg: st
     assert normal_minutes(d, wtg=wtg).tolist() == [True, False, True]
 
 
-def test_normal_minutes_for_t11_need_act_limit_headroom_above_power() -> None:
-    """T11's ActLimit follows its power, so it needs MIN_ACT_LIMIT_HEADROOM_KW above the power, not rated."""
-    index, d = _status_frame(power=600.0, act_limit=600.0 + MIN_ACT_LIMIT_HEADROOM_KW)
-    d.loc[index[70], ACT_LIMIT_COL] = 600.0 + MIN_ACT_LIMIT_HEADROOM_KW - 1
+def test_normal_minutes_for_t11_ignore_act_limit() -> None:
+    """T11's ActLimit follows its power, so only its power reduction flag says it is limited."""
+    index, d = _status_frame(power=600.0, act_limit=610.0)
+    d.loc[index[70], ACT_LIMIT_COL] = 590.0
 
-    assert normal_minutes(d, wtg="T11").tolist() == [True, False, True]
+    assert normal_minutes(d, wtg="T11").tolist() == [True, True, True]
     assert normal_minutes(d, wtg="T14").tolist() == [False, False, False]
 
 
@@ -261,7 +260,7 @@ def test_upstream_minute_df_flags_the_minutes_that_pass_the_upstream_filter(
         return slice(start + pd.Timedelta(minutes=n), start + pd.Timedelta(minutes=n, seconds=59))
 
     fl_df.loc[minute(1), ("T03", WD_COL)] = 230.0
-    fl_df.loc[minute(2), ("T03", WS_COL)] = 13.0
+    fl_df.loc[minute(2), ("T03", POWER_COL)] = 2290.0
     fl_df.loc[minute(3), ("T03", POWER_RED_COL)] = 1.0
     fl_df.loc[minute(4), ("T03", POWER_COL)] = 100.0
     monkeypatch.setattr(minute_data, "load_period_fl_df", lambda *_, **__: fl_df)
@@ -343,7 +342,7 @@ def test_pair_minute_df_flags_training_minutes_as_the_scoring_day_table_does(
         return slice(start + pd.Timedelta(minutes=n), start + pd.Timedelta(minutes=n, seconds=59))
 
     fl_df.loc[minute(1), ("T03", WD_COL)] = 230.0
-    fl_df.loc[minute(2), ("T03", WS_COL)] = 13.0
+    fl_df.loc[minute(2), ("T03", POWER_COL)] = 2290.0
     fl_df.loc[minute(3), ("T03", POWER_RED_COL)] = 1.0
     fl_df.loc[minute(4), ("T03", POWER_COL)] = 100.0
     fl_df.loc[minute(5), ("T07", POWER_RED_COL)] = 1.0  # the downstream turbine is not part of the upstream filter
@@ -437,7 +436,7 @@ def test_scoring_minute_df_trail_adds_minutes_after_each_period(monkeypatch: pyt
 def test_make_minute_df_normal_flag_is_the_scorers() -> None:
     """There is one normal-operation rule: the minute table's flag must be ``normal_minutes``, T11's rule included."""
     fl_df = one_hz_fl_df(wtgs=["T11", "T14"], start=WINDOW_START, n_minutes=3)
-    fl_df[("T11", ACT_LIMIT_COL)] = 800.0 + MIN_ACT_LIMIT_HEADROOM_KW
+    fl_df[("T11", ACT_LIMIT_COL)] = 810.0
     fl_df.loc[WINDOW_START + pd.Timedelta(minutes=1, seconds=30), ("T14", POWER_RED_COL)] = 1.0
     fl_df[("T14", "GenState_GenState")] = "SmallOnGrd"
 

@@ -27,16 +27,15 @@ import pandas as pd
 
 COMPETITION = "wakes-in-the-wild"
 LOS_COLS = ["zxtm_126m_left_los_ms", "zxtm_126m_right_los_ms"]
-# bearing of the upstream turbine from the downstream one, and the scored wind direction window, in degrees
+# bearing of the upstream turbine from the downstream one, and the scored wind direction window (bearing +/- 15)
 PAIRS = {
-    "T03->T07": {"bearing": 209.0, "window": (206.0, 222.0)},
-    "T11->T14": {"bearing": 238.0, "window": (228.0, 256.0)},
-    "T07->T08": {"bearing": 276.0, "window": (260.0, 295.0)},
+    "T03->T07": {"bearing": 209.0, "window": (194.0, 224.0)},
+    "T11->T14": {"bearing": 238.0, "window": (223.0, 253.0)},
+    "T07->T08": {"bearing": 276.0, "window": (261.0, 291.0)},
     "T07->T04": {"bearing": 327.0, "window": (312.0, 342.0)},
 }
 TRAIN_PAIRS = ["T03->T07", "T11->T14", "T07->T04"]  # T08 has no 1 Hz power in the training data
-WS_RANGE_MS = (6.0, 12.0)
-MIN_UPSTREAM_POWER_KW = 150.0
+UPSTREAM_POWER_RANGE_KW = (250.0, 2250.0)
 MAX_ABS_POWER_ERROR = 1.0
 MIN_LIDAR_MINUTES_PER_BLOCK = 5
 
@@ -55,11 +54,10 @@ def train_file(pair: str) -> str:
 def operating_minutes(minutes: pd.DataFrame) -> pd.Series:
     """Minutes passing the scored-minute filter except the wind direction window."""
     return (
-        minutes["ws_raw"].ge(WS_RANGE_MS[0])
-        & minutes["ws_raw"].lt(WS_RANGE_MS[1])
+        minutes["upstream_power_kW"].ge(UPSTREAM_POWER_RANGE_KW[0])
+        & minutes["upstream_power_kW"].lt(UPSTREAM_POWER_RANGE_KW[1])
         & minutes["upstream_normal"].astype("boolean").fillna(value=False)
         & minutes["downstream_normal"].astype("boolean").fillna(value=False)
-        & minutes["upstream_power_kW"].gt(MIN_UPSTREAM_POWER_KW)
     ).astype(bool)
 
 
@@ -184,7 +182,7 @@ plt.show()
 # ## 3. The wake in the training data
 #
 # Downstream over upstream power, binned by wind direction, for minutes with both turbines operating normally and
-# the upstream wind speed in 6 to 12 m/s. The dip is the wake; its deepest point should be near the bearing between
+# the upstream power in 250 to 2,250 kW. The dip is the wake; its deepest point should be near the bearing between
 # the turbines (dashed). The shaded band is the pair's scored wind direction window. Away from the dip the ratio
 # can be well above 1, where the upstream turbine is itself waked by other turbines and the downstream one is not.
 

@@ -35,8 +35,8 @@ uv init --python 3.13
 uv add hot-open
 ```
 
-These instructions are for version 0.5.4 or later: earlier versions have an older scoring period for T11 → T14
-or write submissions without the `row_id` column Kaggle needs.
+These instructions are for version 0.5.5 or later: earlier versions have an older scored-minute filter (other
+wind direction windows, a wind speed range and another normal-operation rule for T11).
 
 Everything a model needs that does not depend on the wake model is under `hot_open.wake_model_challenge`, so you
 do not need a clone of this repository:
@@ -550,7 +550,7 @@ positions: if the datapack is not there it downloads the turbine metadata and th
 
 These are the RMSE terms before they are divided by 0.4 and 20 (pp is percentage points). The FLORIS example is
 better than the copy on T11 → T14, T07 → T04 and L−R, where the copy has no left-right difference at all. On
-T03 → T07 power the two are level. The scored window, 206° to 222°, runs from full wake to no wake: towards 222°
+T03 → T07 power the two are level. The scored window, 194° to 224°, spans the wake: towards 224°
 T07 is out of T03's wake and in the training data makes as much power as T03 or more, so the wind at the two
 turbines differs by more than the wake. A model of the T03 wake alone does not hold that difference, and it is
 worth modelling.

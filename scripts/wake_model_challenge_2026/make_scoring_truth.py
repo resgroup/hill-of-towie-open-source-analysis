@@ -7,8 +7,8 @@ Direction, speed and power are as ``hot_open.wake_model_challenge.minute_data.ma
 turbine as the free stream; LOS minute means as ``hot_open.wake_model_challenge.zxtm.load_zxtm_minute_df``.
 
 A turbine operates normally in a minute (``normal_minutes``) when it makes power every second and is never known to
-be power limited: its power reduction flag ``PowerRed_PowerRed`` set, or ``ActLimit_Power`` below rated or, for
-T11, whose ``ActLimit_Power`` can follow its power, less than ``MIN_ACT_LIMIT_HEADROOM_KW`` above its power. The
+be power limited: its power reduction flag ``PowerRed_PowerRed`` set, or ``ActLimit_Power`` below rated, which is
+not used for T11, whose ``ActLimit_Power`` follows its power. The
 loader stops forward-filling at any second without a power or wind speed sample, so on a quiet turbine it drops
 ``ActLimit_Power`` and ``PowerRed_PowerRed``, which are logged on change, until their next change. Each period is
 therefore loaded from midnight, where the loader has a value for both, and they are forward-filled again by

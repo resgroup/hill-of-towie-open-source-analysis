@@ -1,21 +1,21 @@
 # %% [markdown]
 # # Wakes in the Wild: getting started
 #
-# A first look at the minute tables, then the simplest valid submission: every minute's downstream power is the
-# upstream turbine's power, and both ZXTM LOS speeds are the upstream turbine's nacelle wind speed. There is no wake
-# in it, so it is a floor to beat, not a model.
+# In this notebook we'll take a first look at the data, then make the simplest valid submission: the downstream
+# turbine makes the same power as the upstream turbine, and both ZXTM LOS speeds equal the upstream turbine's nacelle
+# wind speed. There is no wake in it, so it is a floor to beat rather than a model.
 #
 # 1. Load the files
-# 2. One night of T03 → T07 data
-# 3. The wake in the training data
-# 4. Wake steering in the training data
+# 2. Look at one night of T03 → T07 data
+# 3. Find the wake in the training data
+# 4. See wake steering in the training data
 # 5. Score the copy on the training data
-# 6. The scoring periods
+# 6. Look at the scoring periods
 # 7. Write the submission
 #
-# It needs only pandas (with pyarrow, to read parquet), numpy, matplotlib and kagglehub. In a Kaggle notebook
-# with the competition's data attached, kagglehub reads the attached files; elsewhere it downloads them (accept
-# the competition rules first).
+# We only need pandas (with pyarrow, to read parquet), numpy, matplotlib and kagglehub. In a Kaggle notebook with the
+# competition's data attached, kagglehub reads the attached files; elsewhere it downloads them (accept the competition
+# rules first).
 
 # %%
 from pathlib import Path
@@ -124,6 +124,9 @@ def copy_upstream(test: pd.DataFrame, sample: pd.DataFrame) -> pd.DataFrame:
 
 # %% [markdown]
 # ## 1. Load the files
+#
+# There is one training table per pair, with one row per minute from January to April 2026, and one table for the
+# scoring periods, `test.parquet`. The Data page describes every file and column.
 
 # %%
 data_dir = Path(kagglehub.competition_download(COMPETITION))
@@ -143,9 +146,10 @@ train["T03->T07"].describe().T.round(2)
 # %% [markdown]
 # ## 2. One night of T03 → T07 data
 #
-# The wind blows from T03 towards T07 (about 209°) for much of this night, and wake steering is toggled on
-# (shaded, controlled) and off (baseline). In the controlled minutes T03 applies a yaw offset and T07 sees less of
-# its wake. The ZXTM on T07 shows where the wake is: the beam on the wake's side sees the lower speed.
+# Let's start with one night, to see what the data looks like. The wind blows from T03 towards T07 (about 209°) for
+# much of this night, and wake steering is toggled on (shaded, controlled) and off (baseline). In the controlled
+# minutes T03 applies a yaw offset and T07 sees less of its wake. The ZXTM on T07 shows where the wake is: the beam on
+# the wake's side sees the lower speed.
 
 # %%
 night = train["T03->T07"].loc["2026-02-20 00:00":"2026-02-20 04:19"]
@@ -181,10 +185,12 @@ plt.show()
 # %% [markdown]
 # ## 3. The wake in the training data
 #
-# Downstream over upstream power, binned by wind direction, for minutes with both turbines operating normally and
-# the upstream power in 250 to 2,250 kW. The dip is the wake; its deepest point should be near the bearing between
-# the turbines (dashed). The shaded band is the pair's scored wind direction window. Away from the dip the ratio
-# can be well above 1, where the upstream turbine is itself waked by other turbines and the downstream one is not.
+# Next we plot downstream power over upstream power, binned by wind direction. As the scoring does, we keep the
+# minutes where both turbines operate normally and the upstream power is between 250 and 2,250 kW.
+#
+# The dip is the wake, and its deepest point should be near the bearing between the turbines (dashed line). The shaded
+# band is the pair's scored wind direction window, which is the bearing ± 15°. Away from the dip the ratio can be well
+# above 1: there the upstream turbine is itself in the wake of other turbines and the downstream one is not.
 
 # %%
 fig, axes = plt.subplots(1, len(TRAIN_PAIRS), figsize=(14, 4), sharey=True)
@@ -206,7 +212,7 @@ fig.tight_layout()
 plt.show()
 
 # %% [markdown]
-# Scored minutes in the training data, per pair:
+# The number of scored minutes in the training data, per pair:
 
 # %%
 summary = pd.DataFrame(
@@ -229,11 +235,12 @@ summary.round(3)
 # %% [markdown]
 # ## 4. Wake steering in the training data
 #
-# Left: the upstream turbine's yaw misalignment by wind direction. In baseline minutes (toggle off) it stays near
-# zero; in controlled minutes (toggle on) T03 and T11 apply yaw offsets to deflect the wake away from the
-# downstream turbine. T07 applies no yaw offsets in the training data.
+# The first two plots show the upstream turbine's yaw misalignment by wind direction. In baseline minutes (toggle off)
+# it stays near zero. In controlled minutes (toggle on) T03 and T11 apply yaw offsets to deflect the wake away from
+# the downstream turbine. T07 applies no yaw offsets in the training data.
 #
-# Right: the ZXTM's left-right LOS difference on T07, which shows which side of T07's rotor T03's wake is on.
+# The third plot shows the ZXTM's left minus right (L-R) LOS difference on T07, which tells us which side of T07's
+# rotor T03's wake is on.
 
 # %%
 t03 = train["T03->T07"]
@@ -268,8 +275,9 @@ plt.show()
 # %% [markdown]
 # ## 5. Score the copy on the training data
 #
-# The copy predicts the downstream turbine makes the upstream turbine's power, so its error is the wake loss. The
-# scored minutes and the error are as in the competition's Evaluation; the score itself combines these terms.
+# The copy predicts that the downstream turbine makes the upstream turbine's power, so its error is the wake loss. We
+# pick the scored minutes and calculate the errors as the Evaluation page describes; the competition score combines
+# these terms. A wake model should beat these numbers.
 
 # %%
 copy_scores = {}
@@ -297,8 +305,9 @@ plt.show()
 # %% [markdown]
 # ## 6. The scoring periods
 #
-# `test.parquet` has the upstream turbine's minute values for each scoring period and the hour either side.
-# The rows with `in_period` true are the submission's rows.
+# `test.parquet` has the upstream turbine's minute values for each scoring period and the hour either side. The rows
+# where `in_period` is true are the rows of the submission. The plots show the upstream wind direction in each period
+# against the pair's scored window.
 
 # %%
 test = pd.read_parquet(competition_file("test.parquet"))
@@ -328,6 +337,9 @@ plt.show()
 
 # %% [markdown]
 # ## 7. Write the submission
+#
+# We fill the rows of the sample submission from `test.parquet` and write `submission.csv`, which is the file to
+# submit. To go further, replace the copy with a wake model: the FLORIS worked example notebook is one way to start.
 
 # %%
 sample = pd.read_csv(competition_file("sample_submission.csv"))

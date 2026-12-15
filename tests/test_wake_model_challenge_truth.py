@@ -11,6 +11,7 @@ from hot_open.wake_model_challenge.minute_data import (
     POWER_RED_COL,
     TOGGLE_COL,
     WD_COL,
+    WS_COL,
     minute_df_for_period,
     pair_minute_df,
     upstream_minute_df,
@@ -28,6 +29,7 @@ from hot_open.wake_model_challenge.scoring import (
     UPSTREAM_WD_COL,
     UPSTREAM_WS_COL,
     score_training,
+    score_training_10min,
     scored_minutes,
 )
 from hot_open.wake_model_challenge.truth import (
@@ -235,6 +237,27 @@ def test_training_truth_10min_joins_upstream_minutes_to_downstream_scada(
     assert truth[UPSTREAM_WS_COL].iloc[0] == pytest.approx(8.0)
     assert truth[UPSTREAM_POWER_COL].iloc[:2].tolist() == pytest.approx([800.0, 590.0])
     assert np.isnan(truth[UPSTREAM_POWER_COL].iloc[2])
+
+
+def test_training_truth_10min_keeps_a_block_missing_only_wind_speed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The scored-minute filter does not use wind speed, so a minute without it must not drop its 10-minute block."""
+    start = pd.Timestamp("2026-02-20 01:00", tz="UTC")
+    fl_df = _patch_ten_minute_loaders(monkeypatch, start_dt=start, n_minutes=20)
+    gap = (fl_df.index >= start + pd.Timedelta(minutes=13)) & (fl_df.index < start + pd.Timedelta(minutes=14))
+    fl_df.loc[gap, ("T07", WS_COL)] = np.nan
+    pair = PAIRS_BY_NAME["T07->T08"]
+
+    truth = training_truth_10min(
+        pair, start_dt=start, end_dt_excl=start + pd.Timedelta(minutes=20), fastlog_dirs=[tmp_path], data_dir=tmp_path
+    )
+    scores = score_training_10min(truth[[DOWNSTREAM_POWER_COL]], truth_10min=truth)
+
+    assert truth[UPSTREAM_POWER_COL].tolist() == pytest.approx([800.0, 800.0])
+    assert truth[UPSTREAM_WD_COL].iloc[1] == pytest.approx(275.0)
+    assert np.isnan(truth[UPSTREAM_WS_COL].iloc[1])
+    assert scores["power_blocks_10min_T07"] == 2
 
 
 @pytest.mark.parametrize("table", ["upstream", "period", "period_renamed"])

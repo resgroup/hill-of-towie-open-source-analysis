@@ -229,10 +229,11 @@ def training_truth_10min(  # noqa: PLR0913
 
     For a pair whose downstream turbine has no 1 Hz power, such as T07 -> T08. One row per 10 minutes, indexed by UTC
     start; ``start_dt`` and ``end_dt_excl`` must be on 10-minute boundaries in the public datapack. The upstream columns
-    are 10-minute means of its minute values, NaN unless all ten minutes are present, and
-    ``UPSTREAM_SCORED_MINUTES_COL`` counts the minutes passing the upstream part of the scored-minute filter. Whether
-    the downstream turbine operated normally is not known. The upstream fastlog is read from ``fastlog_dirs`` unless
-    ``minute_df``, a minute table for the period with the upstream turbine as the free stream, is given.
+    are 10-minute means of its minute values: all are NaN unless all ten minutes have direction and power, and wind
+    speed also unless all ten have it. ``UPSTREAM_SCORED_MINUTES_COL`` counts the minutes passing the upstream part of
+    the scored-minute filter. Whether the downstream turbine operated normally is not known. The upstream fastlog is
+    read from ``fastlog_dirs`` unless ``minute_df``, a minute table for the period with the upstream turbine as the free
+    stream, is given.
     ``data_dir`` defaults to the configured data directory.
     """
     start_dt, end_dt_excl = _check_public_period(start_dt, end_dt_excl)
@@ -252,16 +253,16 @@ def training_truth_10min(  # noqa: PLR0913
         minute_df = _upstream_minutes_for_period(minute_df, pair, start_dt=start_dt, end_dt_excl=end_dt_excl)
     means = minute_df[[UPSTREAM_WS_COL, UPSTREAM_POWER_COL]].resample(ten_min).mean()
     wd = circ_mean_resample_degrees(minute_df[[UPSTREAM_WD_COL]], resample_timedelta=ten_min)[UPSTREAM_WD_COL]
-    complete = (
-        minute_df[[UPSTREAM_WD_COL, UPSTREAM_WS_COL, UPSTREAM_POWER_COL]].notna().all(axis=1).resample(ten_min).sum()
-    )
+    complete = minute_df[[UPSTREAM_WD_COL, UPSTREAM_POWER_COL]].notna().all(axis=1).resample(ten_min).sum()
+    complete = complete == MINUTES_PER_TEN_MINUTES
+    ws_complete = minute_df[UPSTREAM_WS_COL].notna().resample(ten_min).sum() == MINUTES_PER_TEN_MINUTES
     upstream = pd.DataFrame(
         {
-            UPSTREAM_WD_COL: wd,
-            UPSTREAM_WS_COL: means[UPSTREAM_WS_COL],
-            UPSTREAM_POWER_COL: means[UPSTREAM_POWER_COL],
+            UPSTREAM_WD_COL: wd.where(complete),
+            UPSTREAM_WS_COL: means[UPSTREAM_WS_COL].where(complete & ws_complete),
+            UPSTREAM_POWER_COL: means[UPSTREAM_POWER_COL].where(complete),
         }
-    ).where(complete == MINUTES_PER_TEN_MINUTES)
+    )
     upstream[UPSTREAM_SCORED_MINUTES_COL] = minute_df[UPSTREAM_SCORED_COL].resample(ten_min).sum().astype(int)
     scada_df = load_hot_10min_data(
         data_dir=data_dir if data_dir is not None else get_data_dir(),

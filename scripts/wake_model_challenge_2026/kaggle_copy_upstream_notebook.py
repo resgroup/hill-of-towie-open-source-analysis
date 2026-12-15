@@ -202,8 +202,7 @@ plt.show()
 # minutes where both turbines operate normally and the upstream power is between 250 and 2,250 kW.
 #
 # The dip is the wake, and its deepest point should be near the bearing between the turbines (dashed line). The shaded
-# band is the pair's scored wind direction window, which is the bearing ± 15°. Away from the dip the ratio can be well
-# above 1: there the upstream turbine is itself in the wake of other turbines and the downstream one is not.
+# band is the pair's scored wind direction window, which is the bearing ± 15°.
 #
 # We leave T07 → T04 out here: T07 applies no yaw offsets in the training data, so its baseline and controlled
 # minutes differ only in their wind conditions.

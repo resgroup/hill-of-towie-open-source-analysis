@@ -255,9 +255,9 @@ for ax, ylabel in zip(axes, ("T07 power [kW]", "T03 + T07 power [kW]"), strict=T
     ax.axvline(pair_table.loc["T03->T07", "bearing_deg"], color="black", linestyle="--")
     ax.set_xlabel("wind direction [°]")
     ax.set_ylabel(ylabel)
-axes[1].legend(loc="lower right")
+fig.legend(*axes[0].get_legend_handles_labels(), loc="lower center", ncol=3)
 fig.suptitle("FLORIS, 8 m/s, TI 6%")
-fig.tight_layout()
+fig.tight_layout(rect=(0, 0.08, 1, 1))  # leave room below for the legend
 plt.show()
 
 # %% [markdown]

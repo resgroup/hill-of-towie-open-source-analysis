@@ -305,8 +305,10 @@ def participant_readme(pairs: Sequence[TurbinePair] = PAIRS, *, lidar_units: Col
         "",
         "## `turbine_fastlog/Filestore/FL/HOT/<station>/<date>/`",
         "",
-        "1 Hz data of each pair's upstream turbine, in the layout of the public datapack's fastlog: every day of "
-        f"its periods, the day before and the day after, with {len(PARTICIPANT_TAGS)} tags.",
+        (
+            "1 Hz data of each pair's upstream turbine, in the layout of the public datapack's fastlog: every day of "
+            f"its periods, the day before and the day after, with {len(PARTICIPANT_TAGS)} tags."
+        ),
         "",
         *(
             f"- {wtg} (station {int(wtg[1:]) + SERIAL_OFFSET}): {_pair_names(pairs, upstream=wtg)}"
@@ -318,9 +320,11 @@ def participant_readme(pairs: Sequence[TurbinePair] = PAIRS, *, lidar_units: Col
         lines += [
             "## `lidar_data/timeseries/<unit>/`",
             "",
-            "LiDAR data on the wind arriving at the upstream turbine of the pairs listed below, in the layout of "
-            "the public datapack's `lidar_data`: whole UTC days, every day that one of their periods or the hour "
-            "either side of it falls on. It is an input: use it or not.",
+            (
+                "LiDAR data on the wind arriving at the upstream turbine of the pairs listed below, in the layout of "
+                "the public datapack's `lidar_data`: whole UTC days, every day that one of their periods or the hour "
+                "either side of it falls on. It is an input: use it or not."
+            ),
             "",
             *(f"- `{unit_id}`, for {names}: {LIDAR_DESCRIPTIONS[unit_id]}." for unit_id, names in lidars),
             "",
@@ -328,8 +332,10 @@ def participant_readme(pairs: Sequence[TurbinePair] = PAIRS, *, lidar_units: Col
     lines += [
         "## Not here",
         "",
-        "The downstream turbines, every other turbine, the toggle, wake steering offset and yaw target tags, and "
-        "the ZXTM in the periods where its values are what you predict.",
+        (
+            "The downstream turbines, every other turbine, the toggle, wake steering offset and yaw target tags, and "
+            "the ZXTM in the periods where its values are what you predict."
+        ),
         "",
         f"`{MANIFEST_NAME}` lists every file with its size and sha256.",
         "",

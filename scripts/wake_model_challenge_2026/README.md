@@ -194,7 +194,8 @@ either side, so lagged and rolling inputs need a group in the test table and non
 train["upstream_power_10min_kW"] = train["upstream_power_kW"].rolling(10, center=True, min_periods=5).mean()
 test["upstream_power_10min_kW"] = (
     test.groupby("period_start")["upstream_power_kW"]
-    .rolling(10, center=True, min_periods=5).mean()
+    .rolling(10, center=True, min_periods=5)
+    .mean()
     .droplevel("period_start")
 )
 ```

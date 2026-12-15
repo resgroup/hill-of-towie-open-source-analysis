@@ -122,8 +122,10 @@ class TestUnpackLocalScadaDataV2:
 
 def _write_metadata_csv(data_dir: Path) -> None:
     rows = [
-        "Wind Farm,Turbine Name,Latitude,Longitude,Station ID,Manufacturer,Model,Rated power (kW),"
-        "Hub Height (m),Rotor Diameter (m),Country,Commercial Operations Date",
+        (
+            "Wind Farm,Turbine Name,Latitude,Longitude,Station ID,Manufacturer,Model,Rated power (kW),"
+            "Hub Height (m),Rotor Diameter (m),Country,Commercial Operations Date"
+        ),
         *[
             f"Hill of Towie,T{i:02d},{57.5 + i / 1000},{-3.08 - i / 1000},{2304509 + i},Siemens,SWT-2.3-VS-82,"
             "2300,59,82,UK,2012-05-12"

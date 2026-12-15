@@ -89,6 +89,7 @@ ignore = [
     "COM812", # can conflict with formatter
     "ISC001", # can conflict with formatter
     "ANN204", # `__init__` doesn't need annotations
+    "CPY001", # no per-file copyright headers: the licence is in LICENSE.txt
 ]
 
 [tool.ruff.lint.per-file-ignores]

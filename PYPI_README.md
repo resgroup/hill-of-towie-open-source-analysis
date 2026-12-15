@@ -31,7 +31,10 @@ end_dt_excl = pd.Timestamp("2026-02-21", tz="UTC")
 
 # 10-minute SCADA, wide format with (turbine, field) columns
 scada_df = load_hot_10min_data(
-    data_dir=get_data_dir(), wtg_numbers=[3, 7], start_dt=start_dt, end_dt_excl=end_dt_excl
+    data_dir=get_data_dir(),
+    wtg_numbers=[3, 7],
+    start_dt=start_dt,
+    end_dt_excl=end_dt_excl,
 )
 
 # ~1 Hz controller fastlog for the same turbines

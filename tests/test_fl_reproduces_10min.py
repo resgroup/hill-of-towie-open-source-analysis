@@ -263,7 +263,8 @@ class TestTheGridMustFollowTheLoggingRate:
     """
 
     @pytest.fixture(scope="class")
-    def one_second_grid(self, tmp_path_factory: pytest.TempPathFactory, filestore_dir: Path) -> pd.DataFrame:
+    @classmethod
+    def one_second_grid(cls, tmp_path_factory: pytest.TempPathFactory, filestore_dir: Path) -> pd.DataFrame:
         fl, _ = _resample(DAY_ONE, DAY_ONE_TAGS, tmp_path_factory.mktemp("cache_1s_grid"), filestore_dir, grid=1000)
         return _join(_scada(DAY_ONE, DAY_ONE_TAGS), fl)
 

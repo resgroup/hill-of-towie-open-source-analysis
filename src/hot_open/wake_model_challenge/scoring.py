@@ -10,9 +10,10 @@ for T03 -> T07 minutes only, the ZXTM 126 m range, 59 m segment height Left and 
 LOS columns are ignored, and may be blank, in the other pairs' minutes. ``TEMPLATE_PATH`` is a blank one with the
 row number, timestamp and pair filled in. Kaggle matches rows by ``ROW_ID_COL``, as it cannot use a time column.
 
-The scorer picks the scored minutes from the truth file: upstream consensus wind direction in the pair's window,
-upstream nacelle wind speed in ``WS_RANGE_MS``, both turbines operating normally all minute and upstream power
-above ``MIN_UPSTREAM_POWER_KW``. A minute is LiDAR-scored when it is scored and has both measured LOS values.
+The scorer picks the scored minutes from the truth file: upstream consensus wind direction in the pair's window
+(the bearing of the upstream turbine from the downstream one +/- ``WD_HALF_WIDTH_DEG``),
+upstream power in ``UPSTREAM_POWER_RANGE_KW`` and both turbines operating normally all minute. A minute is
+LiDAR-scored when it is scored and has both measured LOS values.
 
 - power error, per scored minute = (predicted downstream - measured downstream) / measured upstream, clipped to
   +/- ``MAX_ABS_POWER_ERROR``;
@@ -50,17 +51,27 @@ import pandas as pd
 
 from hot_open.parquet_io import read_parquet
 
+WD_HALF_WIDTH_DEG = 15.0
+
 
 @dataclass(frozen=True)
 class TurbinePair:
-    """An upstream turbine, the downstream turbine in its wake, and when and in which directions they are scored."""
+    """An upstream turbine, the downstream turbine in its wake, and when and in which directions they are scored.
+
+    ``bearing_deg`` is the bearing of the upstream turbine from the downstream one, to the nearest degree.
+    """
 
     name: str
     upstream: str
     downstream: str
-    wd_range_deg: tuple[float, float]
+    bearing_deg: float
     periods: tuple[tuple[pd.Timestamp, pd.Timestamp], ...]
     lidar: bool = False
+
+    @property
+    def wd_range_deg(self) -> tuple[float, float]:
+        """Return the scored wind direction window, ``bearing_deg`` +/- ``WD_HALF_WIDTH_DEG``, end exclusive."""
+        return (self.bearing_deg - WD_HALF_WIDTH_DEG, self.bearing_deg + WD_HALF_WIDTH_DEG)
 
 
 def _periods(*start_end_excl: tuple[str, str]) -> tuple[tuple[pd.Timestamp, pd.Timestamp], ...]:
@@ -72,7 +83,7 @@ PAIRS = (
         name="T03->T07",
         upstream="T03",
         downstream="T07",
-        wd_range_deg=(206.0, 222.0),
+        bearing_deg=209.0,
         periods=_periods(
             ("2026-09-01 02:00", "2026-09-01 04:30"),
             ("2026-09-04 03:00", "2026-09-04 07:00"),
@@ -85,7 +96,7 @@ PAIRS = (
         name="T11->T14",
         upstream="T11",
         downstream="T14",
-        wd_range_deg=(228.0, 256.0),
+        bearing_deg=238.0,
         periods=_periods(
             ("2026-06-11 02:00", "2026-06-11 06:30"),
             ("2026-07-30 23:30", "2026-07-31 07:00"),
@@ -96,14 +107,14 @@ PAIRS = (
         name="T07->T08",
         upstream="T07",
         downstream="T08",
-        wd_range_deg=(260.0, 295.0),
+        bearing_deg=276.0,
         periods=_periods(("2026-10-10 20:00", "2026-10-11 00:00")),
     ),
     TurbinePair(
         name="T07->T04",
         upstream="T07",
         downstream="T04",
-        wd_range_deg=(312.0, 342.0),
+        bearing_deg=327.0,
         periods=_periods(("2026-07-18 21:00", "2026-07-19 00:00"), ("2026-08-20 15:30", "2026-08-21 00:00")),
     ),
 )
@@ -112,8 +123,7 @@ UPSTREAM_WTGS = tuple(dict.fromkeys(pair.upstream for pair in PAIRS))
 # (start, end exclusive, pair name), in time order
 SCORING_PERIODS = tuple(sorted((start, end, pair.name) for pair in PAIRS for start, end in pair.periods))
 
-WS_RANGE_MS = (6.0, 12.0)
-MIN_UPSTREAM_POWER_KW = 150.0
+UPSTREAM_POWER_RANGE_KW = (250.0, 2250.0)
 # An error of 1 is the upstream turbine's whole output. In a few minutes the downstream turbine makes several times
 # the upstream turbine's power, which no model can predict; uncapped, those minutes would decide the score.
 MAX_ABS_POWER_ERROR = 1.0
@@ -137,8 +147,9 @@ LOS_COLS = (LEFT_LOS_COL, RIGHT_LOS_COL)
 VALUE_COLS = (DOWNSTREAM_POWER_COL, *LOS_COLS)
 SUBMISSION_COLS = (ROW_ID_COL, TIMESTAMP_COL, PAIR_COL, *VALUE_COLS)
 
-UPSTREAM_WD_COL = "upstream_wind_direction_deg"
-UPSTREAM_WS_COL = "upstream_wind_speed_ms"
+UPSTREAM_WD_COL = "upstream_consensus_wind_direction_deg"
+UPSTREAM_WS_COL = "upstream_nacelle_wind_speed_ms"
+UPSTREAM_TI_COL = "upstream_nacelle_ti"
 UPSTREAM_POWER_COL = "upstream_power_kW"
 UPSTREAM_NORMAL_COL = "upstream_normal"
 DOWNSTREAM_NORMAL_COL = "downstream_normal"
@@ -311,11 +322,10 @@ def scored_minutes(truth: pd.DataFrame) -> pd.DataFrame:
     power = (
         truth[UPSTREAM_WD_COL].ge(lo)
         & truth[UPSTREAM_WD_COL].lt(hi)
-        & truth[UPSTREAM_WS_COL].ge(WS_RANGE_MS[0])
-        & truth[UPSTREAM_WS_COL].lt(WS_RANGE_MS[1])
         & truth[UPSTREAM_NORMAL_COL].astype("boolean").fillna(value=False)
         & truth[DOWNSTREAM_NORMAL_COL].astype("boolean").fillna(value=False)
-        & truth[UPSTREAM_POWER_COL].gt(MIN_UPSTREAM_POWER_KW)
+        & truth[UPSTREAM_POWER_COL].ge(UPSTREAM_POWER_RANGE_KW[0])
+        & truth[UPSTREAM_POWER_COL].lt(UPSTREAM_POWER_RANGE_KW[1])
         & truth[DOWNSTREAM_POWER_COL].notna()
     ).astype(bool)
     lidar = power & _lidar_minutes(truth[PAIR_COL]) & truth[LEFT_LOS_COL].notna() & truth[RIGHT_LOS_COL].notna()

@@ -125,7 +125,11 @@ def pick_snapshot_minutes(
     on_ok = on_index[hub_measured.loc[on_index].to_numpy()]
     off_ok = off_index[hub_measured.loc[off_index].to_numpy()]
     on_minute = plot_df.loc[on_ok, MISALIGNMENT_COL].abs().idxmax()
-    wd_diff = (plot_df.loc[off_ok, "wd"] - plot_df.loc[on_minute, "wd"] + 180) % 360 - 180
+    wd_diff = (
+        plot_df.loc[off_ok, "upstream_consensus_wind_direction_deg"]
+        - plot_df.loc[on_minute, "upstream_consensus_wind_direction_deg"]
+        + 180
+    ) % 360 - 180
     return {"toggle off": wd_diff.abs().idxmin(), "toggle on": on_minute}
 
 
@@ -144,7 +148,9 @@ def plot_flow_snapshots(
     x_bounds = (fmodel.layout_x[near].min() - SNAPSHOT_MARGIN_M, fmodel.layout_x[near].max() + SNAPSHOT_MARGIN_M)
     y_bounds = (fmodel.layout_y[near].min() - SNAPSHOT_MARGIN_M, fmodel.layout_y[near].max() + SNAPSHOT_MARGIN_M)
     lidar = turbine_names.index(PREDICTION_WTG)
-    norm = Normalize(vmin=0.0, vmax=1.05 * k * plot_df.loc[list(minutes.values()), "ws_raw"].max())
+    norm = Normalize(
+        vmin=0.0, vmax=1.05 * k * plot_df.loc[list(minutes.values()), "upstream_nacelle_wind_speed_ms"].max()
+    )
     cmap = "viridis"
     fig, axes = plt.subplots(1, len(minutes), figsize=(7 * len(minutes), 7))
     for ax, (label, minute) in zip(axes, minutes.items(), strict=True):
@@ -152,9 +158,9 @@ def plot_flow_snapshots(
         yaw = yaw_angles_for(df=plot_df.loc[[minute]], turbine_names=turbine_names, wtg=STEERING_WTG)
         fmodel.set(
             wind_data=TimeSeries(
-                wind_directions=np.array([row["wd"]]),
-                wind_speeds=np.array([k * row["ws_raw"]]),
-                turbulence_intensities=np.clip([row["ti"]], *FLORIS_TI_RANGE),
+                wind_directions=np.array([row["upstream_consensus_wind_direction_deg"]]),
+                wind_speeds=np.array([k * row["upstream_nacelle_wind_speed_ms"]]),
+                turbulence_intensities=np.clip([row["upstream_nacelle_ti"]], *FLORIS_TI_RANGE),
             ),
             yaw_angles=yaw,
         )
@@ -173,7 +179,7 @@ def plot_flow_snapshots(
         ]
         ax.scatter(probes["x"], probes["y"], c=values, cmap=cmap, norm=norm, s=60, edgecolors="white", zorder=3)
         ax.set_title(
-            f"{label}: {minute:%H:%M} UTC, wd {row['wd']:.0f} deg\n"
+            f"{label}: {minute:%H:%M} UTC, wd {row['upstream_consensus_wind_direction_deg']:.0f} deg\n"
             f"{STEERING_WTG} misalignment {row[MISALIGNMENT_COL]:+.1f} deg"
         )
         ax.set_xlim(*x_bounds)

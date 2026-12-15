@@ -105,6 +105,14 @@ ignore = [
     "RUF059",  # unused unpacked variable ok
     "TC002",  # typing-only third-party imports ok
 ]
+"scripts/**/*.ipynb" = [
+    "D100", "D101", "D102", "D103", "D107", "D205", "D400", "D401", "D404", "D415",  # docstring strictness off
+    "INP001", "ERA001", "T201", "PD010",  # script-friendly
+    "N802", "N803", "N806",  # naming conventions relaxed
+    "ANN001", "ANN201", "ANN202",  # type annotations not required
+    "PLR2004", "PLR0912", "PLR0913", "PLR0915", "C901",  # magic values & complexity ok
+    "RUF001", "RUF002", "RUF003",  # ambiguous unicode ok (minus signs and arrows in text)
+]
 "scripts/**/kaggle_*_notebook.py" = [
     "E402",  # imports after the install cell
     "B018",  # a cell's last expression is its displayed output

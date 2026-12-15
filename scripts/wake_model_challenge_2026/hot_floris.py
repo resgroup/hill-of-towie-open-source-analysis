@@ -140,9 +140,9 @@ def run_floris_minutes(
     return run_floris(
         fmodel,
         turbine_names=turbine_names,
-        wind_speeds=k * df["ws_raw"].clip(lower=0),
-        wind_directions=df["wd"],
-        turbulence_intensities=df["ti"].clip(*FLORIS_TI_RANGE),
+        wind_speeds=k * df["upstream_nacelle_wind_speed_ms"].clip(lower=0),
+        wind_directions=df["upstream_consensus_wind_direction_deg"],
+        turbulence_intensities=df["upstream_nacelle_ti"].clip(*FLORIS_TI_RANGE),
         yaw_angles=yaw_angles,
         index=df.index,
         chunk_size=chunk_size,
@@ -229,7 +229,7 @@ def filter_minutes(minute_df: pd.DataFrame, *, toggle: Literal["off", "on"]) -> 
     masks = {
         "free-stream inputs present": minute_df[FREE_STREAM_COLS].notna().all(axis=1),
         f"toggle {toggle} all minute": minute_df[[f"{wtg}_toggle_{toggle}" for wtg in WTGS]].all(axis=1),
-        f"direction in {lo:g}-{hi:g} deg": minute_df["wd"].between(lo, hi),
+        f"direction in {lo:g}-{hi:g} deg": minute_df["upstream_consensus_wind_direction_deg"].between(lo, hi),
         "all turbines normal": minute_df[[f"{wtg}_normal" for wtg in WTGS]].all(axis=1),
         f"{STEERING_WTG} yaw misalignment present": minute_df[f"{STEERING_WTG}_yaw_misalignment"].notna(),
     }
@@ -268,11 +268,23 @@ def plot_free_stream_inputs(
     *, ax_ws: plt.Axes, ax_ti: plt.Axes, ax_wd: plt.Axes, minute_df: pd.DataFrame, k: float
 ) -> None:
     """Plot the FLORIS free-stream wind speed, TI and wind direction, with the filter sector on the direction."""
-    ax_ws.plot(minute_df.index, k * minute_df["ws_raw"], drawstyle="steps-post", label=f"{k:.3f} x {FREE_STREAM_WTG}")
+    ax_ws.plot(
+        minute_df.index,
+        k * minute_df["upstream_nacelle_wind_speed_ms"],
+        drawstyle="steps-post",
+        label=f"{k:.3f} x {FREE_STREAM_WTG}",
+    )
     ax_ws.set_ylabel("wind speed [m/s]")
-    ax_ti.plot(minute_df.index, minute_df["ti"], drawstyle="steps-post", label=f"{FREE_STREAM_WTG} anemometer")
+    ax_ti.plot(
+        minute_df.index, minute_df["upstream_nacelle_ti"], drawstyle="steps-post", label=f"{FREE_STREAM_WTG} anemometer"
+    )
     ax_ti.set_ylabel("TI [-]")
-    ax_wd.plot(minute_df.index, minute_df["wd"], drawstyle="steps-post", label=f"{FREE_STREAM_WTG} DY consensus")
+    ax_wd.plot(
+        minute_df.index,
+        minute_df["upstream_consensus_wind_direction_deg"],
+        drawstyle="steps-post",
+        label=f"{FREE_STREAM_WTG} DY consensus",
+    )
     for i, sector_edge in enumerate(STEERING_SECTOR_DEG):
         ax_wd.axhline(
             sector_edge, color="black", linestyle=":", linewidth=0.8, label="filter sector" if i == 0 else None

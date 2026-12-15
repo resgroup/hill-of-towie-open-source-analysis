@@ -83,8 +83,8 @@ def _truth_from_minutes(
     start, end_excl = minute_df.index.min(), minute_df.index.max() + pd.Timedelta(minutes=1)
     truth = pd.DataFrame(
         {
-            UPSTREAM_WD_COL: minute_df["wd"],
-            UPSTREAM_WS_COL: minute_df["ws_raw"],
+            UPSTREAM_WD_COL: minute_df[UPSTREAM_WD_COL],
+            UPSTREAM_WS_COL: minute_df[UPSTREAM_WS_COL],
             UPSTREAM_POWER_COL: minute_df[UPSTREAM_POWER_COL],
             UPSTREAM_NORMAL_COL: minute_df[UPSTREAM_NORMAL_COL],
             DOWNSTREAM_NORMAL_COL: minute_df[DOWNSTREAM_NORMAL_COL],
@@ -177,7 +177,14 @@ def training_truth_from_minutes(
     index = pd.DatetimeIndex(minute_df.index)
     _check_public_period(index.min(), index.max() + pd.Timedelta(minutes=1))
     minute_df = pair_minute_df(minute_df.set_axis(index.tz_convert("UTC").rename(TIMESTAMP_COL)), pair=pair)
-    needed = ["wd", "ws_raw", UPSTREAM_POWER_COL, UPSTREAM_NORMAL_COL, DOWNSTREAM_NORMAL_COL, DOWNSTREAM_POWER_COL]
+    needed = [
+        UPSTREAM_WD_COL,
+        UPSTREAM_WS_COL,
+        UPSTREAM_POWER_COL,
+        UPSTREAM_NORMAL_COL,
+        DOWNSTREAM_NORMAL_COL,
+        DOWNSTREAM_POWER_COL,
+    ]
     missing = [col for col in needed if col not in minute_df.columns]
     if missing:
         msg = f"minute_df is missing columns {missing}; build it for both turbines of {pair.name}"
@@ -195,7 +202,7 @@ def _upstream_minutes_for_period(
         msg = "minute_df must have a timezone-aware index"
         raise ValueError(msg)
     minute_df = pair_minute_df(minute_df.set_axis(index.tz_convert("UTC").rename(TIMESTAMP_COL)), pair=pair)
-    needed = ["wd", "ws_raw", UPSTREAM_POWER_COL, UPSTREAM_SCORED_COL]
+    needed = [UPSTREAM_WD_COL, UPSTREAM_WS_COL, UPSTREAM_POWER_COL, UPSTREAM_SCORED_COL]
     missing = [col for col in needed if col not in minute_df.columns]
     if missing:
         msg = (
@@ -243,13 +250,15 @@ def training_truth_10min(  # noqa: PLR0913
         )
     else:
         minute_df = _upstream_minutes_for_period(minute_df, pair, start_dt=start_dt, end_dt_excl=end_dt_excl)
-    means = minute_df[["ws_raw", UPSTREAM_POWER_COL]].resample(ten_min).mean()
-    wd = circ_mean_resample_degrees(minute_df[["wd"]], resample_timedelta=ten_min)["wd"]
-    complete = minute_df[["wd", "ws_raw", UPSTREAM_POWER_COL]].notna().all(axis=1).resample(ten_min).sum()
+    means = minute_df[[UPSTREAM_WS_COL, UPSTREAM_POWER_COL]].resample(ten_min).mean()
+    wd = circ_mean_resample_degrees(minute_df[[UPSTREAM_WD_COL]], resample_timedelta=ten_min)[UPSTREAM_WD_COL]
+    complete = (
+        minute_df[[UPSTREAM_WD_COL, UPSTREAM_WS_COL, UPSTREAM_POWER_COL]].notna().all(axis=1).resample(ten_min).sum()
+    )
     upstream = pd.DataFrame(
         {
             UPSTREAM_WD_COL: wd,
-            UPSTREAM_WS_COL: means["ws_raw"],
+            UPSTREAM_WS_COL: means[UPSTREAM_WS_COL],
             UPSTREAM_POWER_COL: means[UPSTREAM_POWER_COL],
         }
     ).where(complete == MINUTES_PER_TEN_MINUTES)

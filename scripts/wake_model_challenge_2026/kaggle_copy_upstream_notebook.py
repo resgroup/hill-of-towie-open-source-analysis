@@ -5,11 +5,12 @@
 # turbine makes the same power as the upstream turbine, and both ZXTM LOS speeds equal the upstream turbine's nacelle
 # wind speed. There is no wake in it, so it is a floor to beat rather than a model.
 #
+# Notebook contents:
 # 1. Load the files
-# 2. Look at one night of T03 → T07 data
-# 3. Find the wake in the training data
-# 4. See wake steering in the training data
-# 5. Score the copy on the training data
+# 2. Look at a sample of T03 → T07 data
+# 3. Look at the wake in the training data
+# 4. Look at wake steering in the training data
+# 5. Score the copy method on the training data
 # 6. Look at the scoring periods
 # 7. Write the submission
 #
@@ -73,6 +74,7 @@ def left_minus_right_pct(left: pd.Series, right: pd.Series) -> pd.Series:
     return 100 * (left.abs() - right.abs()) / mean.where(mean > 0)
 
 
+# hot-open's `score_training` does the same; it is written out here so that this notebook needs no internet access.
 def training_score(train: pd.DataFrame, predictions: pd.DataFrame) -> dict[str, float | int]:
     """Score ``predictions`` on a training table as the challenge scores them: power RMSE and, with LOS, L-R RMSE.
 
@@ -80,7 +82,12 @@ def training_score(train: pd.DataFrame, predictions: pd.DataFrame) -> dict[str, 
     """
     pair = train["pair"].iloc[0]
     lo, hi = PAIRS[pair]["window"]
-    scored = train["wd"].ge(lo) & train["wd"].lt(hi) & operating_minutes(train) & train["downstream_power_kW"].notna()
+    scored = (
+        train["upstream_consensus_wind_direction_deg"].ge(lo)
+        & train["upstream_consensus_wind_direction_deg"].lt(hi)
+        & operating_minutes(train)
+        & train["downstream_power_kW"].notna()
+    )
     error = (predictions["downstream_power_kW"] - train["downstream_power_kW"]) / train["upstream_power_kW"]
     error = error[scored].clip(-MAX_ABS_POWER_ERROR, MAX_ABS_POWER_ERROR)
     terms: dict[str, float | int] = {
@@ -118,7 +125,7 @@ def copy_upstream(test: pd.DataFrame, sample: pd.DataFrame) -> pd.DataFrame:
     submission["downstream_power_kW"] = minutes["upstream_power_kW"].fillna(0.0).to_numpy()
     # the LOS columns are only read in T03 -> T07 rows; filling every row keeps this short
     for col in LOS_COLS:
-        submission[col] = minutes["ws_raw"].fillna(0.0).to_numpy()
+        submission[col] = minutes["upstream_nacelle_wind_speed_ms"].fillna(0.0).to_numpy()
     return submission
 
 
@@ -127,6 +134,12 @@ def copy_upstream(test: pd.DataFrame, sample: pd.DataFrame) -> pd.DataFrame:
 #
 # There is one training table per pair, with one row per minute from January to April 2026, and one table for the
 # scoring periods, `test.parquet`. The Data page describes every file and column.
+#
+# The inflow columns all come from the upstream turbine. `upstream_nacelle_wind_speed_ms` is its nacelle anemometer
+# (Siemens tag `AcWindSp_AcWindSp`), measured behind the rotor. `upstream_consensus_wind_direction_deg` is the
+# Dynamic Yaw (DY) controller's consensus wind direction, in true north
+# (`computed_core_post_processed_consensus_wind_direction_true_degrees`). `upstream_nacelle_ti` is the turbulence
+# intensity of the 1 Hz nacelle wind speed over the 10 minutes centred on the minute.
 
 # %%
 data_dir = Path(kagglehub.competition_download(COMPETITION))
@@ -144,12 +157,12 @@ train["T03->T07"].head()
 train["T03->T07"].describe().T.round(2)
 
 # %% [markdown]
-# ## 2. One night of T03 → T07 data
+# ## 2. Sample of T03 → T07 data
 #
-# Let's start with one night, to see what the data looks like. The wind blows from T03 towards T07 (about 209°) for
-# much of this night, and wake steering is toggled on (shaded, controlled) and off (baseline). In the controlled
-# minutes T03 applies a yaw offset and T07 sees less of its wake. The ZXTM on T07 shows where the wake is: the beam on
-# the wake's side sees the lower speed.
+# Let's start with a sample from 2026-02-20 to see what the data looks like. The wind blows from T03 towards T07
+# (about 209°) for much of this night, and wake steering is toggled on (shaded, controlled) and off (baseline). In
+# the controlled minutes T03 applies a yaw offset and T07 sees less of its wake. The ZXTM on T07 shows where the wake
+# is: the beam on the wake's side sees the lower speed.
 
 # %%
 night = train["T03->T07"].loc["2026-02-20 00:00":"2026-02-20 04:19"]
@@ -157,7 +170,7 @@ fig, axes = plt.subplots(4, 1, figsize=(11, 10), sharex=True)
 axes[0].plot(night.index, night["upstream_power_kW"], label="T03 (upstream)")
 axes[0].plot(night.index, night["downstream_power_kW"], label="T07 (downstream)")
 axes[0].set_ylabel("power [kW]")
-axes[1].plot(night.index, night["wd"], color="tab:gray")
+axes[1].plot(night.index, night["upstream_consensus_wind_direction_deg"], color="tab:gray")
 axes[1].axhline(PAIRS["T03->T07"]["bearing"], color="black", linestyle="--", label="T03 bearing from T07")
 axes[1].axhspan(*PAIRS["T03->T07"]["window"], color="tab:orange", alpha=0.15, label="scored window")
 axes[1].set_ylabel("wind direction [°]")
@@ -191,16 +204,20 @@ plt.show()
 # The dip is the wake, and its deepest point should be near the bearing between the turbines (dashed line). The shaded
 # band is the pair's scored wind direction window, which is the bearing ± 15°. Away from the dip the ratio can be well
 # above 1: there the upstream turbine is itself in the wake of other turbines and the downstream one is not.
+#
+# We leave T07 → T04 out here: T07 applies no yaw offsets in the training data, so its baseline and controlled
+# minutes differ only in their wind conditions.
 
 # %%
-fig, axes = plt.subplots(1, len(TRAIN_PAIRS), figsize=(14, 4), sharey=True)
-for ax, pair in zip(axes, TRAIN_PAIRS, strict=True):
+STEERING_PAIRS = ["T03->T07", "T11->T14"]
+fig, axes = plt.subplots(1, len(STEERING_PAIRS), figsize=(12, 4), sharey=True)
+for ax, pair in zip(axes, STEERING_PAIRS, strict=True):
     table = train[pair]
     bearing, window = PAIRS[pair]["bearing"], PAIRS[pair]["window"]
-    near = operating_minutes(table) & table["wd"].between(bearing - 40, bearing + 40)
+    near = operating_minutes(table) & table["upstream_consensus_wind_direction_deg"].between(bearing - 40, bearing + 40)
     ratio = table["downstream_power_kW"] / table["upstream_power_kW"]
     for label, mask in (("baseline", table["upstream_toggle_off"]), ("controlled", table["upstream_toggle_on"])):
-        curve = binned_median(table.loc[near & mask, "wd"], ratio[near & mask])
+        curve = binned_median(table.loc[near & mask, "upstream_consensus_wind_direction_deg"], ratio[near & mask])
         ax.plot(curve.index, curve.to_numpy(), marker=".", label=label)
     ax.axvline(bearing, color="black", linestyle="--")
     ax.axvspan(*window, color="tab:orange", alpha=0.15)
@@ -248,9 +265,12 @@ fig, axes = plt.subplots(1, 3, figsize=(15, 4))
 for ax, pair in zip(axes[:2], ["T03->T07", "T11->T14"], strict=True):
     table = train[pair]
     bearing = PAIRS[pair]["bearing"]
-    near = operating_minutes(table) & table["wd"].between(bearing - 40, bearing + 40)
+    near = operating_minutes(table) & table["upstream_consensus_wind_direction_deg"].between(bearing - 40, bearing + 40)
     for label, mask in (("baseline", table["upstream_toggle_off"]), ("controlled", table["upstream_toggle_on"])):
-        curve = binned_median(table.loc[near & mask, "wd"], table.loc[near & mask, "upstream_yaw_misalignment_deg"])
+        curve = binned_median(
+            table.loc[near & mask, "upstream_consensus_wind_direction_deg"],
+            table.loc[near & mask, "upstream_yaw_misalignment_deg"],
+        )
         ax.plot(curve.index, curve.to_numpy(), marker=".", label=label)
     ax.axvline(bearing, color="black", linestyle="--")
     ax.axhline(0, color="black", linewidth=0.8)
@@ -258,10 +278,14 @@ for ax, pair in zip(axes[:2], ["T03->T07", "T11->T14"], strict=True):
     ax.set_xlabel("wind direction [°]")
     ax.set_ylabel("yaw misalignment [°]")
 axes[0].legend()
-near = operating_minutes(t03) & t03["wd"].between(169, 249) & t03[LOS_COLS].notna().all(axis=1)
+near = (
+    operating_minutes(t03)
+    & t03["upstream_consensus_wind_direction_deg"].between(169, 249)
+    & t03[LOS_COLS].notna().all(axis=1)
+)
 lr = left_minus_right_pct(t03["zxtm_126m_left_los_ms"], t03["zxtm_126m_right_los_ms"])
 for label, mask in (("baseline", t03["upstream_toggle_off"]), ("controlled", t03["upstream_toggle_on"])):
-    curve = binned_median(t03.loc[near & mask, "wd"], lr[near & mask])
+    curve = binned_median(t03.loc[near & mask, "upstream_consensus_wind_direction_deg"], lr[near & mask])
     axes[2].plot(curve.index, curve.to_numpy(), marker=".", label=label)
 axes[2].axvline(PAIRS["T03->T07"]["bearing"], color="black", linestyle="--")
 axes[2].axhline(0, color="black", linewidth=0.8)
@@ -269,6 +293,36 @@ axes[2].set_title("ZXTM on T07: L−R at 126 m")
 axes[2].set_xlabel("wind direction [°]")
 axes[2].set_ylabel("L−R [%]")
 axes[2].legend()
+fig.tight_layout()
+plt.show()
+
+# %% [markdown]
+# You might expect wake steering to make L-R bigger, but in the controlled minutes it is smaller. L-R is biggest when
+# the wake covers one beam and not the other: in the baseline minutes it is strongly positive a few degrees below the
+# bearing, strongly negative a few degrees above it, and changes sign close to the bearing. T03's yaw offsets push
+# the wake further the way it already leans, partly off the ZXTM's scan circle, whose radius at 126 m (about 34 m) is
+# smaller than T07's rotor radius (41 m). The beam on the wake's side then sees more wind while the other beam does
+# not change, so the difference shrinks.
+#
+# The plots below show this for each beam: its LOS speed divided by T03's nacelle wind speed. In the controlled
+# minutes the dip on the wake's side is shallower. T03's nacelle wind speed is about the same in both, so the change is
+# not a change in wind speed.
+
+# %%
+near = operating_minutes(t03) & t03["upstream_consensus_wind_direction_deg"].between(169, 249)
+near &= t03[LOS_COLS].notna().all(axis=1)
+fig, axes = plt.subplots(1, 2, figsize=(12, 4), sharey=True)
+for ax, (side, col) in zip(axes, (("Left", LOS_COLS[0]), ("Right", LOS_COLS[1])), strict=True):
+    speed_ratio = t03[col].abs() / t03["upstream_nacelle_wind_speed_ms"]
+    for label, mask in (("baseline", t03["upstream_toggle_off"]), ("controlled", t03["upstream_toggle_on"])):
+        rows = near & mask
+        curve = binned_median(t03.loc[rows, "upstream_consensus_wind_direction_deg"], speed_ratio[rows])
+        ax.plot(curve.index, curve.to_numpy(), marker=".", label=label)
+    ax.axvline(PAIRS["T03->T07"]["bearing"], color="black", linestyle="--")
+    ax.set_title(f"ZXTM on T07: {side} beam at 126 m")
+    ax.set_xlabel("wind direction [°]")
+axes[0].set_ylabel("|LOS| / T03 nacelle wind speed [-]")
+axes[0].legend()
 fig.tight_layout()
 plt.show()
 
@@ -285,13 +339,17 @@ for pair, table in train.items():
     predictions = pd.DataFrame({"downstream_power_kW": table["upstream_power_kW"]})
     if pair == "T03->T07":
         for col in LOS_COLS:
-            predictions[col] = table["ws_raw"]
+            predictions[col] = table["upstream_nacelle_wind_speed_ms"]
     copy_scores[pair] = training_score(table, predictions)
 pd.DataFrame(copy_scores).T
 
 # %%
 lo, hi = PAIRS["T03->T07"]["window"]
-scored = t03["wd"].ge(lo) & t03["wd"].lt(hi) & operating_minutes(t03)
+scored = (
+    t03["upstream_consensus_wind_direction_deg"].ge(lo)
+    & t03["upstream_consensus_wind_direction_deg"].lt(hi)
+    & operating_minutes(t03)
+)
 fig, ax = plt.subplots(figsize=(5, 5))
 ax.scatter(t03.loc[scored, "upstream_power_kW"], t03.loc[scored, "downstream_power_kW"], s=3, alpha=0.3)
 ax.plot([0, 2300], [0, 2300], color="black", linewidth=0.8, label="the copy")
@@ -324,7 +382,7 @@ periods
 fig, axes = plt.subplots(2, 5, figsize=(16, 6))
 for ax, (period_start, rows) in zip(axes.flat, test.groupby("period_start"), strict=True):
     pair = rows["pair"].iloc[0]
-    ax.plot(rows.index, rows["wd"], color="tab:gray", linewidth=0.8)
+    ax.plot(rows.index, rows["upstream_consensus_wind_direction_deg"], color="tab:gray", linewidth=0.8)
     ax.axhspan(*PAIRS[pair]["window"], color="tab:orange", alpha=0.15)
     ax.axvspan(rows.index[rows["in_period"]][0], rows.index[rows["in_period"]][-1], color="tab:green", alpha=0.08)
     ax.set_title(f"{pair}\n{period_start:%Y-%m-%d %H:%M}", fontsize=9)

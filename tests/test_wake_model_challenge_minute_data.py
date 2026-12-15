@@ -127,8 +127,8 @@ def test_make_minute_df_takes_the_free_stream_from_any_turbine_and_needs_no_togg
     minute_df = make_minute_df(fl_df, free_stream_wtg="T03", wtgs=["T03", "T07"])
 
     middle = minute_df.loc[WINDOW_START : WINDOW_START + pd.Timedelta(minutes=1)]
-    np.testing.assert_allclose(middle["wd"], 215.0)
-    np.testing.assert_allclose(middle["ws_raw"], 9.0)
+    np.testing.assert_allclose(middle["upstream_consensus_wind_direction_deg"], 215.0)
+    np.testing.assert_allclose(middle["upstream_nacelle_wind_speed_ms"], 9.0)
     assert middle[["T03_normal", "T07_normal"]].all().all()
     assert not any("toggle" in col or col.startswith("T01") for col in minute_df.columns)
 
@@ -307,7 +307,7 @@ def test_scoring_minute_df_has_one_row_per_submission_minute(tmp_path: Path, mon
     assert minute_df[UPSTREAM_POWER_COL].notna().all()
     assert minute_df[UPSTREAM_YAW_MISALIGNMENT_COL].notna().all()
     assert not any(col.startswith(("T03_", "T07_", "T11_")) for col in minute_df.columns)
-    assert minute_df["ws_raw"].notna().all()
+    assert minute_df["upstream_nacelle_wind_speed_ms"].notna().all()
     assert pd.Timedelta(0) < PAD
 
 
@@ -520,7 +520,18 @@ def test_minute_df_for_period_gives_the_same_rows_whatever_the_block_size(
     assert len(one_block) == n_minutes
     assert one_block.index.name == TIMESTAMP_COL
     pd.testing.assert_frame_equal(one_block, two_blocks)
-    assert one_block[["ws_raw", "wd", "ti", "T07_power"]].notna().all(axis=None)
+    assert (
+        one_block[
+            [
+                "upstream_nacelle_wind_speed_ms",
+                "upstream_consensus_wind_direction_deg",
+                "upstream_nacelle_ti",
+                "T07_power",
+            ]
+        ]
+        .notna()
+        .all(axis=None)
+    )
 
 
 def test_toggle_flags_stay_boolean_when_a_block_has_no_toggle_data(monkeypatch: pytest.MonkeyPatch) -> None:

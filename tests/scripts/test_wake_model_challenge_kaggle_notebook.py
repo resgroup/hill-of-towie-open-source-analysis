@@ -61,7 +61,7 @@ def _test_table() -> pd.DataFrame:
             "pair": pairs.to_numpy(),
             "in_period": True,
             "upstream_power_kW": np.where(rng.random(n) > 0.05, rng.uniform(0.0, 2300.0, n), np.nan),
-            "ws_raw": np.where(rng.random(n) > 0.05, rng.uniform(3.0, 15.0, n), np.nan),
+            "upstream_nacelle_wind_speed_ms": np.where(rng.random(n) > 0.05, rng.uniform(3.0, 15.0, n), np.nan),
         },
         index=pairs.index,
     )
@@ -136,8 +136,8 @@ def _training_table(pair_name: str, *, n: int = 3000) -> pd.DataFrame:
     table = pd.DataFrame(
         {
             "pair": pair_name,
-            "wd": rng.uniform(lo - 2, hi + 2, n),
-            "ws_raw": rng.uniform(5.0, 13.0, n),
+            "upstream_consensus_wind_direction_deg": rng.uniform(lo - 2, hi + 2, n),
+            "upstream_nacelle_wind_speed_ms": rng.uniform(5.0, 13.0, n),
             "upstream_power_kW": rng.uniform(50.0, 2300.0, n),
             "downstream_power_kW": np.where(rng.random(n) > 0.02, rng.uniform(-50.0, 2300.0, n), np.nan),
             "upstream_normal": rng.random(n) > 0.1,
@@ -164,9 +164,12 @@ def test_copy_notebook_training_score_matches_the_package_scorer(pair_name: str)
         },
         index=table.index,
     )
-    truth = table.rename(columns={"wd": "upstream_wind_direction_deg", "ws_raw": "upstream_wind_speed_ms"})[
-        list(TRUTH_COLS)
-    ]
+    truth = table.rename(
+        columns={
+            "upstream_consensus_wind_direction_deg": "upstream_consensus_wind_direction_deg",
+            "upstream_nacelle_wind_speed_ms": "upstream_nacelle_wind_speed_ms",
+        }
+    )[list(TRUTH_COLS)]
     if pair_name != "T03->T07":
         table = table.drop(columns=["zxtm_126m_left_los_ms", "zxtm_126m_right_los_ms"])
         truth[["zxtm_126m_left_los_ms", "zxtm_126m_right_los_ms"]] = np.nan

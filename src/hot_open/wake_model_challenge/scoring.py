@@ -147,8 +147,9 @@ LOS_COLS = (LEFT_LOS_COL, RIGHT_LOS_COL)
 VALUE_COLS = (DOWNSTREAM_POWER_COL, *LOS_COLS)
 SUBMISSION_COLS = (ROW_ID_COL, TIMESTAMP_COL, PAIR_COL, *VALUE_COLS)
 
-UPSTREAM_WD_COL = "upstream_wind_direction_deg"
-UPSTREAM_WS_COL = "upstream_wind_speed_ms"
+UPSTREAM_WD_COL = "upstream_consensus_wind_direction_deg"
+UPSTREAM_WS_COL = "upstream_nacelle_wind_speed_ms"
+UPSTREAM_TI_COL = "upstream_nacelle_ti"
 UPSTREAM_POWER_COL = "upstream_power_kW"
 UPSTREAM_NORMAL_COL = "upstream_normal"
 DOWNSTREAM_NORMAL_COL = "downstream_normal"

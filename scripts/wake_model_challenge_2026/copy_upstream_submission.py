@@ -31,8 +31,8 @@ def copy_upstream_submission(minutes: pd.DataFrame) -> pd.DataFrame:
     # a minute with no upstream data is never scored, so any finite value will do there
     submission[DOWNSTREAM_POWER_COL] = minutes[UPSTREAM_POWER_COL].fillna(0.0)
     # the LOS columns are only read in T03 -> T07 rows; filling every row keeps this short
-    submission[LEFT_LOS_COL] = minutes["ws_raw"].fillna(0.0)
-    submission[RIGHT_LOS_COL] = minutes["ws_raw"].fillna(0.0)
+    submission[LEFT_LOS_COL] = minutes["upstream_nacelle_wind_speed_ms"].fillna(0.0)
+    submission[RIGHT_LOS_COL] = minutes["upstream_nacelle_wind_speed_ms"].fillna(0.0)
     return submission
 
 

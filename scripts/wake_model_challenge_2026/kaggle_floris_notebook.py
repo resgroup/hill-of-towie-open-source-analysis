@@ -8,6 +8,7 @@
 # We only use data that every participant has: the public training data and, for the scoring periods, the upstream
 # turbine's data.
 #
+# Notebook contents:
 # 1. Install the repository and FLORIS
 # 2. Look at the wind farm and the four pairs
 # 3. Build the FLORIS model and see how yaw misalignment deflects the wake
@@ -198,7 +199,9 @@ plt.show()
 # misalignment of -20° and +20°, which moves the wake to one side or the other.
 #
 # Take care with the sign: FLORIS yaw angles are positive counter-clockwise seen from above, which is the opposite of
-# the challenge's yaw misalignment. So we give FLORIS the negative of it.
+# the challenge's yaw misalignment. The target yaw offset the Dynamic Yaw controller commands is about the same size as
+# the misalignment it achieves, with the opposite sign, so FLORIS's yaw angle is the target yaw offset. The plots
+# state both.
 
 # %%
 spacing = pair_table.loc["T03->T07", "spacing_m"]
@@ -218,7 +221,8 @@ for ax, misalignment in zip(axes, (0.0, -20.0, 20.0), strict=True):
     visualize_cut_plane(plane, ax=ax, min_speed=2.0, max_speed=8.5, cmap="viridis")
     for name, x in (("T03", 0.0), ("T07", spacing)):
         ax.annotate(name, (x, 60), color="white", fontweight="bold", ha="center")
-    ax.set_title(f"T03 yaw misalignment {misalignment:+.0f}°", fontsize=10)
+    target = -misalignment + 0.0  # + 0.0 turns -0.0 into 0.0
+    ax.set_title(f"T03 yaw misalignment {misalignment:+.0f}° (target yaw offset {target:+.0f}°)", fontsize=10)
     ax.set_ylabel("cross-stream [m]")
 axes[-1].set_xlabel("downstream of T03 [m]")
 fig.colorbar(axes[0].collections[0], ax=axes, label="wind speed [m/s]", shrink=0.6)
@@ -244,7 +248,7 @@ for misalignment in (-20.0, 0.0, 20.0):
         turbulence_intensities=np.full_like(wd_sweep, 0.06),
         yaw_angles=yaw,
     )
-    label = f"T03 yaw misalignment {misalignment:+.0f}°"
+    label = f"T03 yaw misalignment {misalignment:+.0f}° (target yaw offset {-misalignment + 0.0:+.0f}°)"
     axes[0].plot(wd_sweep, power["T07"], label=label)
     axes[1].plot(wd_sweep, power["T03"] + power["T07"], label=label)
 for ax, ylabel in zip(axes, ("T07 power [kW]", "T03 + T07 power [kW]"), strict=True):
@@ -268,8 +272,8 @@ plt.show()
 # The nacelle wind speed is measured behind the rotor, so it is not the freestream wind speed. We correct for this
 # with `k`, which is fitted so that FLORIS matches the upstream turbine's own mean power.
 #
-# The prediction is FLORIS's power for the downstream turbine and, for T03 → T07, its flow sampled at the ZXTM's two
-# beams on T07.
+# The prediction is FLORIS's power for the downstream turbine and, for T03 → T07, its wind at the ZXTM's two beam
+# positions on T07, projected onto each beam's line of sight as the LiDAR measures it.
 #
 # We'll run it on the scored minutes of the training data first, so we can compare it with the measurements.
 
@@ -298,9 +302,6 @@ pd.DataFrame(
 # %% [markdown]
 # Below is measured against modelled T07 power on the scored minutes, then the T07 / T03 power ratio by wind direction
 # for baseline (toggle off) and controlled (toggle on) minutes. Points are measured and lines are FLORIS.
-#
-# Look at how deep and how wide the modelled wake is compared with the measured one, and whether it moves the same way
-# in the controlled minutes.
 
 # %%
 scored = train[mask["power"]]
@@ -313,8 +314,14 @@ axes[0].set_ylabel("FLORIS T07 power [kW]")
 axes[0].set_aspect("equal")
 for ax, (toggle, label) in zip(axes[1:], TOGGLE_LABELS.items(), strict=True):
     rows = scored[scored[f"upstream_toggle_{toggle}"]]
-    measured = binned_median(rows["wd"], rows["downstream_power_kW"] / rows["upstream_power_kW"], bin_width=1)
-    model = binned_median(rows["wd"], modelled[rows.index] / rows["upstream_power_kW"], bin_width=1)
+    measured = binned_median(
+        rows["upstream_consensus_wind_direction_deg"],
+        rows["downstream_power_kW"] / rows["upstream_power_kW"],
+        bin_width=1,
+    )
+    model = binned_median(
+        rows["upstream_consensus_wind_direction_deg"], modelled[rows.index] / rows["upstream_power_kW"], bin_width=1
+    )
     ax.plot(measured.index, measured.to_numpy(), "o", label="measured")
     ax.plot(model.index, model.to_numpy(), label="FLORIS")
     ax.set_title(f"{label}: {len(rows):,} minutes")
@@ -326,7 +333,7 @@ plt.show()
 
 # %% [markdown]
 # The wake parameters here are FLORIS defaults and are not tuned to this site. Tuning the wake recovery to the
-# training data, on baseline and on controlled minutes, is the obvious first improvement to try.
+# training data is the obvious first improvement to try.
 #
 # Next is the ZXTM's left minus right (L-R) difference at 126 m by wind direction, measured and modelled. T07's yaw
 # direction is not given for the T03 → T07 scoring periods, so we assume that T07 faces T03's wind direction.
@@ -343,8 +350,10 @@ def lr_pct(df: pd.DataFrame) -> pd.Series:
 fig, axes = plt.subplots(1, 2, figsize=(12, 4), sharey=True)
 for ax, (toggle, label) in zip(axes, TOGGLE_LABELS.items(), strict=True):
     rows = lidar[lidar[f"upstream_toggle_{toggle}"]]
-    measured = binned_median(rows["wd"], lr_pct(rows), bin_width=1)
-    model = binned_median(rows["wd"], lr_pct(floris_train.loc[rows.index]), bin_width=1)
+    measured = binned_median(rows["upstream_consensus_wind_direction_deg"], lr_pct(rows), bin_width=1)
+    model = binned_median(
+        rows["upstream_consensus_wind_direction_deg"], lr_pct(floris_train.loc[rows.index]), bin_width=1
+    )
     ax.plot(measured.index, measured.to_numpy(), "o", label="measured")
     ax.plot(model.index, model.to_numpy(), label="FLORIS")
     ax.axhline(0, color="black", linewidth=0.8)
@@ -419,7 +428,5 @@ result[result["pair"].str.endswith("T07")].head()
 # This example is deliberately simple. Some ideas for improving on it:
 #
 # - tune the wake recovery and deflection parameters to the training data, or try FLORIS's other wake models
-# - check the wake centre against the bearing between the turbines in the training data
-# - model the difference in wind between the two turbines that is not caused by the wake
-# - use the ZXTM and ZX300 LiDAR data to describe the inflow
-# - try another wake model altogether: PyWake, CFD or LES
+# - model the difference in wind between the two turbines that is not caused by the wake (terrain effect)
+# - use the ZXTM and ZX300 LiDAR data to describe the inflow, where available

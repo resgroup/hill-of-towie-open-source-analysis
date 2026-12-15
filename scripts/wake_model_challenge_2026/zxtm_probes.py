@@ -45,9 +45,9 @@ def modelled_los_minutes(
     yaw = np.zeros((len(df), len(turbine_names))) if yaw_angles is None else np.asarray(yaw_angles, dtype=float)
     lidar = turbine_names.index(lidar_wtg)
     rotor_x, rotor_y = float(fmodel.layout_x[lidar]), float(fmodel.layout_y[lidar])
-    wd = df["wd"].to_numpy(dtype=float)
-    ws = k * df["ws_raw"].clip(lower=0).to_numpy(dtype=float)
-    ti = df["ti"].clip(*FLORIS_TI_RANGE).to_numpy(dtype=float)
+    wd = df["upstream_consensus_wind_direction_deg"].to_numpy(dtype=float)
+    ws = k * df["upstream_nacelle_wind_speed_ms"].clip(lower=0).to_numpy(dtype=float)
+    ti = df["upstream_nacelle_ti"].clip(*FLORIS_TI_RANGE).to_numpy(dtype=float)
     lidar_yaw = df[f"{lidar_wtg}_yaw_position"].reset_index(drop=True)
     batches = []
     columns = None

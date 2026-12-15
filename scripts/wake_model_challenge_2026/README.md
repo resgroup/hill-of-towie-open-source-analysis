@@ -491,8 +491,8 @@ from hot_open.wake_model_challenge.scoring import submission_template, write_sub
 minutes = scoring_minute_df(fastlog_dirs=[Path("<scoring inputs>/turbine_fastlog/Filestore")])
 submission = submission_template()  # same rows, in the same order, as minutes
 submission["downstream_power_kW"] = minutes["upstream_power_kW"].fillna(0.0)
-submission["zxtm_126m_left_los_ms"] = minutes["ws_raw"].fillna(0.0)
-submission["zxtm_126m_right_los_ms"] = minutes["ws_raw"].fillna(0.0)
+submission["zxtm_126m_left_los_ms"] = minutes["upstream_nacelle_wind_speed_ms"].fillna(0.0)
+submission["zxtm_126m_right_los_ms"] = minutes["upstream_nacelle_wind_speed_ms"].fillna(0.0)
 write_submission(submission, Path("submission.csv"))  # validates, then writes
 ```
 
@@ -508,7 +508,7 @@ factor `k`, consensus wind direction, and a turbulence intensity from the 1 Hz w
 turbine its measured yaw misalignment and reads off the downstream turbine's power. FLORIS takes yaw angles
 positive counter-clockwise seen from above, so it gets the negative of the yaw misalignment. For T03 → T07 it
 samples the modelled flow at the two ZXTM beam positions, assuming T07 faces T03's wind direction. Wake parameters
-are FLORIS defaults. `ti` is clipped to 0.03 to 0.30 before it is given to the model. A missing freestream input is
+are FLORIS defaults. `upstream_nacelle_ti` is clipped to 0.03 to 0.30 before it is given to the model. A missing freestream input is
 filled from the neighbouring minutes and a missing yaw misalignment is taken as zero; the log says how many
 minutes of each it filled.
 

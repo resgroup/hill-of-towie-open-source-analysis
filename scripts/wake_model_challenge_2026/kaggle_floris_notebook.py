@@ -17,9 +17,9 @@
 # 6. Write the submission
 #
 # The method is the same as the repository's
-# [`example_submission.py`](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/scripts/wake_model_challenge_2026/example_submission.py),
+# [`example_submission.py`](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/v0.5.5/scripts/wake_model_challenge_2026/example_submission.py),
 # and the
-# [repository README](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/scripts/wake_model_challenge_2026/README.md#worked-example-floris)
+# [repository README](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/v0.5.5/scripts/wake_model_challenge_2026/README.md#worked-example-floris)
 # has more detail.
 #
 # Before running, turn on internet access in the notebook's settings: we clone the repository and install it with
@@ -35,7 +35,7 @@ from pathlib import Path
 
 COMPETITION = "wakes-in-the-wild"
 REPO_URL = "https://github.com/resgroup/hill-of-towie-open-source-analysis"
-REPO_REF = "main"
+REPO_REF = "v0.5.5"
 VALUE_COLS = ["downstream_power_kW", "zxtm_126m_left_los_ms", "zxtm_126m_right_los_ms"]
 LIDAR_PAIR = "T03->T07"
 TOGGLE_LABELS = {"off": "baseline (toggle off)", "on": "controlled (toggle on)"}

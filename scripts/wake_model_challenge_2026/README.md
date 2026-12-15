@@ -310,8 +310,8 @@ which adds a few minutes. Nothing is printed while it runs unless you turn on lo
   `WD_COL` from `minute_data` and `data_dir` the datapack's `Filestore` folder (`hot_open.settings.get_filestore_dir()`).
   Do not pick days from the 10-minute SCADA nacelle position (`wtc_NacelPos_mean`): it is in the turbine's own
   north frame rather than true north.
-- **How much there is.** In January to April there are roughly 5,000 minutes that pass the scored-minute filter
-  for T03 → T07, 10,000 for T11 → T14 and under 2,000 for T07 → T04, which has little wind from its window in
+- **How much there is.** In January to April there are roughly 11,500 minutes that pass the scored-minute filter
+  for T03 → T07, 14,000 for T11 → T14 and 2,600 for T07 → T04, which has little wind from its window in
   those months. T07 → T08 has 10-minute data only.
 - **A warning at the end of the datapack.** A load with `end_dt_excl` of 2026-05-01 logs
   `has no fastlog file for ... (2026-05-01)`. The loader looks ten minutes past the end of each load, and there is
@@ -541,12 +541,12 @@ positions: if the datapack is not there it downloads the turbine metadata and th
 
 | Pair | Baseline | Power RMSE | Scored minutes | L−R RMSE | Scored blocks |
 |---|---|---|---|---|---|
-| T03 → T07 | copy upstream | 0.459 | 5,115 | 42.5 pp | 345 |
-| T03 → T07 | FLORIS example | 0.464 | 5,115 | 22.3 pp | 345 |
-| T11 → T14 | copy upstream | 0.411 | 10,469 | - | - |
-| T11 → T14 | FLORIS example | 0.325 | 10,469 | - | - |
-| T07 → T04 | copy upstream | 0.413 | 1,878 | - | - |
-| T07 → T04 | FLORIS example | 0.311 | 1,878 | - | - |
+| T03 → T07 | copy upstream | 0.414 | 11,634 | 38.8 pp | 847 |
+| T03 → T07 | FLORIS example | 0.415 | 11,634 | 23.5 pp | 847 |
+| T11 → T14 | copy upstream | 0.396 | 13,912 | - | - |
+| T11 → T14 | FLORIS example | 0.325 | 13,912 | - | - |
+| T07 → T04 | copy upstream | 0.361 | 2,605 | - | - |
+| T07 → T04 | FLORIS example | 0.280 | 2,605 | - | - |
 
 These are the RMSE terms before they are divided by 0.4 and 20 (pp is percentage points). The FLORIS example is
 better than the copy on T11 → T14, T07 → T04 and L−R, where the copy has no left-right difference at all. On
@@ -560,8 +560,8 @@ FLORIS example is run on every minute of a block and averaged to 10 minutes:
 
 | Pair | Baseline | 10-minute power RMSE | Scored blocks |
 |---|---|---|---|
-| T07 → T08 | copy upstream | 0.409 | 545 |
-| T07 → T08 | FLORIS example | 0.215 | 545 |
+| T07 → T08 | copy upstream | 0.403 | 657 |
+| T07 → T08 | FLORIS example | 0.199 | 657 |
 
 This is not comparable with the per-minute RMSE of the other pairs: 10-minute means are smoother than minutes.
 

@@ -72,11 +72,13 @@ out of the 12 GB fastlog archive) and cached in the data directory. Offline, the
 import pandas as pd
 from hot_open.fastlog_helpers import get_resampled_chunked_cached
 
+
 def load_raw(start: pd.Timestamp, end_excl: pd.Timestamp) -> dict[str, pd.DataFrame]:
     """Return {tag: frame} covering [start, end_excl), one column per frame, nulls dropped."""
     frame = pd.read_parquet("my_logger.parquet")  # naive DatetimeIndex, same clock as the bounds
     window = frame[(frame.index >= start) & (frame.index < end_excl)]
     return {tag: window[[tag]].dropna() for tag in window.columns}
+
 
 df = get_resampled_chunked_cached(
     load_raw=load_raw,

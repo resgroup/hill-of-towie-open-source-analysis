@@ -1,23 +1,29 @@
 # %% [markdown]
 # # Wakes in the Wild: FLORIS worked example
 #
-# A submission from the public [FLORIS](https://github.com/NatLabRockies/floris) model of Hill of Towie, built only
-# from the upstream turbine's data, as a participant has it. The steps:
+# In this notebook we'll make a submission with [FLORIS](https://github.com/NatLabRockies/floris), an open source
+# engineering wake model. It is a starting point for your own wake model: the wake parameters are FLORIS defaults and
+# nothing is tuned to Hill of Towie yet.
 #
+# We only use data that every participant has: the public training data and, for the scoring periods, the upstream
+# turbine's data.
+#
+# Notebook contents:
 # 1. Install the repository and FLORIS
-# 2. The wind farm and the four pairs
-# 3. The FLORIS model, and how yaw misalignment deflects the wake
+# 2. Look at the wind farm and the four pairs
+# 3. Build the FLORIS model and see how yaw misalignment deflects the wake
 # 4. Check the method on T03 → T07 training data
 # 5. Predict the scoring periods
 # 6. Write the submission
 #
-# The method is the repository's
-# [`example_submission.py`](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/scripts/wake_model_challenge_2026/example_submission.py);
-# the [repository README](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/main/scripts/wake_model_challenge_2026/README.md#worked-example-floris)
-# has more detail. Wake parameters are FLORIS defaults: tuning them to the training data is the obvious next step.
+# The method is the same as the repository's
+# [`example_submission.py`](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/v0.5.5/scripts/wake_model_challenge_2026/example_submission.py),
+# and the
+# [repository README](https://github.com/resgroup/hill-of-towie-open-source-analysis/blob/v0.5.5/scripts/wake_model_challenge_2026/README.md#worked-example-floris)
+# has more detail.
 #
-# Turn on internet access in the notebook's settings: the notebook clones the repository and installs it with FLORIS.
-# It takes about ten minutes.
+# Before running, turn on internet access in the notebook's settings: we clone the repository and install it with
+# FLORIS. The whole notebook takes about ten minutes.
 
 # %%
 import logging
@@ -29,7 +35,7 @@ from pathlib import Path
 
 COMPETITION = "wakes-in-the-wild"
 REPO_URL = "https://github.com/resgroup/hill-of-towie-open-source-analysis"
-REPO_REF = "main"
+REPO_REF = "v0.5.5"
 VALUE_COLS = ["downstream_power_kW", "zxtm_126m_left_los_ms", "zxtm_126m_right_los_ms"]
 LIDAR_PAIR = "T03->T07"
 TOGGLE_LABELS = {"off": "baseline (toggle off)", "on": "controlled (toggle on)"}
@@ -51,8 +57,7 @@ def install_repository(ref: str = REPO_REF) -> None:
 # %% [markdown]
 # ## 1. Install the repository and FLORIS
 #
-# The install comes before pandas, numpy and matplotlib are imported, so the versions pip settles on are the ones
-# in use.
+# We install before importing pandas, numpy and matplotlib, so that the versions pip settles on are the ones we use.
 
 # %%
 # a fresh cache: the fastlog cache is keyed without its folder, so it must not hold another copy of these days
@@ -127,8 +132,9 @@ fastlog_dirs = [data_dir / "scoring_day_inputs" / "turbine_fastlog" / "Filestore
 # %% [markdown]
 # ## 2. The wind farm and the four pairs
 #
-# Turbine positions come from the open dataset's metadata (downloaded from Zenodo). Each arrow points from an
-# upstream turbine to the downstream turbine in its wake.
+# Turbine positions come from the open dataset's metadata, which is downloaded from Zenodo. The table has each pair's
+# bearing, spacing and scored wind direction window. In the map each arrow points from an upstream turbine to the
+# downstream turbine in its wake.
 
 # %%
 metadata_df = unpack_local_meta_data()
@@ -168,8 +174,8 @@ plt.show()
 # %% [markdown]
 # ## 3. The FLORIS model
 #
-# The model uses a generic 2.3 MW, 82 m turbine (no manufacturer curve is published) and FLORIS's default
-# wake models.
+# We model every turbine as a generic 2.3 MW turbine with an 82 m rotor, because no manufacturer power curve is
+# published. The wake models are FLORIS's defaults. The plot shows the power and thrust curves the model uses.
 
 # %%
 fmodel, turbine_names = load_hot_floris_model(metadata_df)
@@ -188,9 +194,14 @@ ax.set_title(f"{turbine['turbine_type']}: rotor {turbine['rotor_diameter']} m, h
 plt.show()
 
 # %% [markdown]
-# Hub-height flow behind T03 with T07 directly downstream, 8 m/s and TI 6%, drawn with the wind from the left. T03 is
-# aligned, then given a yaw misalignment of -20° and +20°. FLORIS yaw angles are positive counter-clockwise seen from
-# above, the opposite sign to the challenge's yaw misalignment.
+# First let's see what yaw misalignment does to a wake. Below is the hub-height flow behind T03 with T07 directly
+# downstream, at 8 m/s and 6% TI, drawn with the wind from the left. T03 is aligned with the wind, then given a yaw
+# misalignment of -20° and +20°, which moves the wake to one side or the other.
+#
+# Take care with the sign: FLORIS yaw angles are positive counter-clockwise seen from above, which is the opposite of
+# the challenge's yaw misalignment. The target yaw offset the Dynamic Yaw controller commands is about the same size as
+# the misalignment it achieves, with the opposite sign, so FLORIS's yaw angle is the target yaw offset. The plots
+# state both.
 
 # %%
 spacing = pair_table.loc["T03->T07", "spacing_m"]
@@ -210,15 +221,17 @@ for ax, misalignment in zip(axes, (0.0, -20.0, 20.0), strict=True):
     visualize_cut_plane(plane, ax=ax, min_speed=2.0, max_speed=8.5, cmap="viridis")
     for name, x in (("T03", 0.0), ("T07", spacing)):
         ax.annotate(name, (x, 60), color="white", fontweight="bold", ha="center")
-    ax.set_title(f"T03 yaw misalignment {misalignment:+.0f}°", fontsize=10)
+    target = -misalignment + 0.0  # + 0.0 turns -0.0 into 0.0
+    ax.set_title(f"T03 yaw misalignment {misalignment:+.0f}° (target yaw offset {target:+.0f}°)", fontsize=10)
     ax.set_ylabel("cross-stream [m]")
 axes[-1].set_xlabel("downstream of T03 [m]")
 fig.colorbar(axes[0].collections[0], ax=axes, label="wind speed [m/s]", shrink=0.6)
 plt.show()
 
 # %% [markdown]
-# In the full farm model: T07's power, and T03 and T07 together, by wind direction for three T03 yaw
-# misalignments. Yaw misalignment deflects the wake to one side, so T07's dip moves; T03 gives up some power to it.
+# Now the full wind farm model. The plots show T07's power, and T03 and T07 together, by wind direction for three T03
+# yaw misalignments. Yawing T03 moves T07's dip in power to one side. T03 gives up some of its own power to do this,
+# so wake steering only pays where T07 gains more than T03 loses.
 
 # %%
 i03 = turbine_names.index("T03")
@@ -235,27 +248,34 @@ for misalignment in (-20.0, 0.0, 20.0):
         turbulence_intensities=np.full_like(wd_sweep, 0.06),
         yaw_angles=yaw,
     )
-    label = f"T03 yaw misalignment {misalignment:+.0f}°"
+    label = f"T03 yaw misalignment {misalignment:+.0f}° (target yaw offset {-misalignment + 0.0:+.0f}°)"
     axes[0].plot(wd_sweep, power["T07"], label=label)
     axes[1].plot(wd_sweep, power["T03"] + power["T07"], label=label)
 for ax, ylabel in zip(axes, ("T07 power [kW]", "T03 + T07 power [kW]"), strict=True):
     ax.axvline(pair_table.loc["T03->T07", "bearing_deg"], color="black", linestyle="--")
     ax.set_xlabel("wind direction [°]")
     ax.set_ylabel(ylabel)
-axes[1].legend(loc="lower right")
+fig.legend(*axes[0].get_legend_handles_labels(), loc="lower center", ncol=3)
 fig.suptitle("FLORIS, 8 m/s, TI 6%")
-fig.tight_layout()
+fig.tight_layout(rect=(0, 0.08, 1, 1))  # leave room below for the legend
 plt.show()
 
 # %% [markdown]
 # ## 4. Check the method on T03 → T07 training data
 #
-# Per minute, FLORIS gets the upstream turbine's nacelle wind speed times a factor `k`, its wind direction and TI,
-# and its measured yaw misalignment; every other turbine is aligned. `k` is fitted so FLORIS matches the upstream
-# turbine's own mean power. The prediction is FLORIS's power for the downstream turbine and, for T03 → T07, its
-# flow sampled at the ZXTM's two beams on T07.
+# For each minute we give FLORIS:
 #
-# Here it runs on the training minutes that are scored, so it can be compared with the measurements.
+# - the upstream turbine's nacelle wind speed, multiplied by a factor `k`
+# - the upstream turbine's wind direction and TI
+# - the upstream turbine's measured yaw misalignment (every other turbine is aligned with the wind)
+#
+# The nacelle wind speed is measured behind the rotor, so it is not the freestream wind speed. We correct for this
+# with `k`, which is fitted so that FLORIS matches the upstream turbine's own mean power.
+#
+# The prediction is FLORIS's power for the downstream turbine and, for T03 → T07, its wind at the ZXTM's two beam
+# positions on T07, projected onto each beam's line of sight as the LiDAR measures it.
+#
+# We'll run it on the scored minutes of the training data first, so we can compare it with the measurements.
 
 # %%
 pair = PAIRS_BY_NAME["T03->T07"]
@@ -280,8 +300,8 @@ pd.DataFrame(
 ).T
 
 # %% [markdown]
-# Measured against modelled T07 power on the scored minutes, and the power ratio by wind direction on baseline
-# (toggle off) and controlled (toggle on) minutes. Measured: points; FLORIS: lines.
+# Below is measured against modelled T07 power on the scored minutes, then the T07 / T03 power ratio by wind direction
+# for baseline (toggle off) and controlled (toggle on) minutes. Points are measured and lines are FLORIS.
 
 # %%
 scored = train[mask["power"]]
@@ -294,8 +314,14 @@ axes[0].set_ylabel("FLORIS T07 power [kW]")
 axes[0].set_aspect("equal")
 for ax, (toggle, label) in zip(axes[1:], TOGGLE_LABELS.items(), strict=True):
     rows = scored[scored[f"upstream_toggle_{toggle}"]]
-    measured = binned_median(rows["wd"], rows["downstream_power_kW"] / rows["upstream_power_kW"], bin_width=1)
-    model = binned_median(rows["wd"], modelled[rows.index] / rows["upstream_power_kW"], bin_width=1)
+    measured = binned_median(
+        rows["upstream_consensus_wind_direction_deg"],
+        rows["downstream_power_kW"] / rows["upstream_power_kW"],
+        bin_width=1,
+    )
+    model = binned_median(
+        rows["upstream_consensus_wind_direction_deg"], modelled[rows.index] / rows["upstream_power_kW"], bin_width=1
+    )
     ax.plot(measured.index, measured.to_numpy(), "o", label="measured")
     ax.plot(model.index, model.to_numpy(), label="FLORIS")
     ax.set_title(f"{label}: {len(rows):,} minutes")
@@ -306,11 +332,11 @@ fig.tight_layout()
 plt.show()
 
 # %% [markdown]
-# The wake parameters here are FLORIS defaults, not tuned to this site: tuning the wake recovery to the training
-# data, on baseline and on controlled minutes, is the obvious first improvement.
+# The wake parameters here are FLORIS defaults and are not tuned to this site. Tuning the wake recovery to the
+# training data is the obvious first improvement to try.
 #
-# The ZXTM's left-right difference at 126 m by wind direction, measured and modelled. The model assumes T07 faces
-# T03's wind direction, because T07's yaw is not given for the T03 → T07 scoring periods.
+# Next is the ZXTM's left minus right (L-R) difference at 126 m by wind direction, measured and modelled. T07's yaw
+# direction is not given for the T03 → T07 scoring periods, so we assume that T07 faces T03's wind direction.
 
 # %%
 lidar = train[mask["lidar"]]
@@ -324,8 +350,10 @@ def lr_pct(df: pd.DataFrame) -> pd.Series:
 fig, axes = plt.subplots(1, 2, figsize=(12, 4), sharey=True)
 for ax, (toggle, label) in zip(axes, TOGGLE_LABELS.items(), strict=True):
     rows = lidar[lidar[f"upstream_toggle_{toggle}"]]
-    measured = binned_median(rows["wd"], lr_pct(rows), bin_width=1)
-    model = binned_median(rows["wd"], lr_pct(floris_train.loc[rows.index]), bin_width=1)
+    measured = binned_median(rows["upstream_consensus_wind_direction_deg"], lr_pct(rows), bin_width=1)
+    model = binned_median(
+        rows["upstream_consensus_wind_direction_deg"], lr_pct(floris_train.loc[rows.index]), bin_width=1
+    )
     ax.plot(measured.index, measured.to_numpy(), "o", label="measured")
     ax.plot(model.index, model.to_numpy(), label="FLORIS")
     ax.axhline(0, color="black", linewidth=0.8)
@@ -339,9 +367,11 @@ plt.show()
 # %% [markdown]
 # ## 5. Predict the scoring periods
 #
-# The same steps on the scoring-day inputs, for each upstream turbine: build its minute inputs for each period
-# from its 1 Hz data, fit `k` on its periods' minutes, then predict each pair. A missing input is filled from the
-# neighbouring minutes (a missing yaw misalignment is taken as zero), because every minute needs a prediction.
+# Now we repeat the same steps on the scoring-day inputs. For each upstream turbine we build its minute inputs from
+# its 1 Hz data, fit `k` on the minutes of its periods, then predict each pair.
+#
+# Every minute needs a prediction, so a missing input is filled from the neighbouring minutes and a missing yaw
+# misalignment is taken as zero.
 
 # %%
 submission = submission_template()
@@ -366,7 +396,7 @@ for wtg in UPSTREAM_WTGS:
 pd.Series(fitted_k, name="k").to_frame()
 
 # %% [markdown]
-# The freestream inputs FLORIS got at the start of the first T03 → T07 period:
+# As a check, here are the freestream inputs FLORIS was given at the start of the first T03 → T07 period:
 
 # %%
 first = PAIRS_BY_NAME["T03->T07"].periods[0][0]
@@ -374,6 +404,9 @@ inputs[("T03->T07", first)][[*FREE_STREAM_COLS, "upstream_power_kW"]].head()
 
 # %% [markdown]
 # ## 6. Write the submission
+#
+# We put the predictions into the rows of the sample submission and write `submission.csv`, which is the file to
+# submit.
 
 # %%
 sample = pd.read_csv(data_dir / "sample_submission.csv")
@@ -383,8 +416,17 @@ print(f"wrote submission.csv: {len(result)} rows")
 result.head()
 
 # %% [markdown]
-# The LiDAR columns are predicted only where T07 is downstream (T03 → T07). Every row needs a number, so the other
-# pairs' rows get 0 there; those cells are not scored. A missing value anywhere else is an error.
+# The LiDAR columns are only predicted for T03 → T07, where T07 is the downstream turbine. Every row needs a number,
+# so the other pairs' rows get 0 in those columns; they are not scored. A missing value anywhere else is an error.
 
 # %%
 result[result["pair"].str.endswith("T07")].head()
+
+# %% [markdown]
+# ## What to try next
+#
+# This example is deliberately simple. Some ideas for improving on it:
+#
+# - tune the wake recovery and deflection parameters to the training data, or try FLORIS's other wake models
+# - model the difference in wind between the two turbines that is not caused by the wake (terrain effect)
+# - use the ZXTM and ZX300 LiDAR data to describe the inflow, where available

@@ -97,7 +97,7 @@ TEST_FILE = "test.parquet"
 SAMPLE_SUBMISSION_FILE = "sample_submission.csv"
 # the timestamp resolution pandas 3 uses, so a table compares equal to what the package builds
 TIME_UNIT = "us"
-TEN_MINUTE_EXTRA_COLS = ("ti", UPSTREAM_YAW_MISALIGNMENT_COL)
+TEN_MINUTE_EXTRA_COLS = ("upstream_nacelle_ti", UPSTREAM_YAW_MISALIGNMENT_COL)
 
 
 def train_file(pair: TurbinePair) -> str:

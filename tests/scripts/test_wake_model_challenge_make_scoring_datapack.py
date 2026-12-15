@@ -39,7 +39,7 @@ def _pair(
         name=name or f"{upstream}->{downstream}",
         upstream=upstream,
         downstream=downstream,
-        wd_range_deg=(0.0, 360.0),
+        bearing_deg=0.0,
         periods=tuple((_utc(start), _utc(end)) for start, end in periods),
         lidar=lidar,
     )

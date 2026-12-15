@@ -35,8 +35,8 @@ uv init --python 3.13
 uv add hot-open
 ```
 
-These instructions are for version 0.5.4 or later: earlier versions have an older scoring period for T11 → T14
-or write submissions without the `row_id` column Kaggle needs.
+These instructions are for version 0.5.5 or later: earlier versions have an older scored-minute filter (other
+wind direction windows, a wind speed range and another normal-operation rule for T11).
 
 Everything a model needs that does not depend on the wake model is under `hot_open.wake_model_challenge`, so you
 do not need a clone of this repository:
@@ -310,8 +310,8 @@ which adds a few minutes. Nothing is printed while it runs unless you turn on lo
   `WD_COL` from `minute_data` and `data_dir` the datapack's `Filestore` folder (`hot_open.settings.get_filestore_dir()`).
   Do not pick days from the 10-minute SCADA nacelle position (`wtc_NacelPos_mean`): it is in the turbine's own
   north frame rather than true north.
-- **How much there is.** In January to April there are roughly 5,000 minutes that pass the scored-minute filter
-  for T03 → T07, 10,000 for T11 → T14 and under 2,000 for T07 → T04, which has little wind from its window in
+- **How much there is.** In January to April there are roughly 11,500 minutes that pass the scored-minute filter
+  for T03 → T07, 14,000 for T11 → T14 and 2,600 for T07 → T04, which has little wind from its window in
   those months. T07 → T08 has 10-minute data only.
 - **A warning at the end of the datapack.** A load with `end_dt_excl` of 2026-05-01 logs
   `has no fastlog file for ... (2026-05-01)`. The loader looks ten minutes past the end of each load, and there is
@@ -491,8 +491,8 @@ from hot_open.wake_model_challenge.scoring import submission_template, write_sub
 minutes = scoring_minute_df(fastlog_dirs=[Path("<scoring inputs>/turbine_fastlog/Filestore")])
 submission = submission_template()  # same rows, in the same order, as minutes
 submission["downstream_power_kW"] = minutes["upstream_power_kW"].fillna(0.0)
-submission["zxtm_126m_left_los_ms"] = minutes["ws_raw"].fillna(0.0)
-submission["zxtm_126m_right_los_ms"] = minutes["ws_raw"].fillna(0.0)
+submission["zxtm_126m_left_los_ms"] = minutes["upstream_nacelle_wind_speed_ms"].fillna(0.0)
+submission["zxtm_126m_right_los_ms"] = minutes["upstream_nacelle_wind_speed_ms"].fillna(0.0)
 write_submission(submission, Path("submission.csv"))  # validates, then writes
 ```
 
@@ -508,7 +508,7 @@ factor `k`, consensus wind direction, and a turbulence intensity from the 1 Hz w
 turbine its measured yaw misalignment and reads off the downstream turbine's power. FLORIS takes yaw angles
 positive counter-clockwise seen from above, so it gets the negative of the yaw misalignment. For T03 → T07 it
 samples the modelled flow at the two ZXTM beam positions, assuming T07 faces T03's wind direction. Wake parameters
-are FLORIS defaults. `ti` is clipped to 0.03 to 0.30 before it is given to the model. A missing freestream input is
+are FLORIS defaults. `upstream_nacelle_ti` is clipped to 0.03 to 0.30 before it is given to the model. A missing freestream input is
 filled from the neighbouring minutes and a missing yaw misalignment is taken as zero; the log says how many
 minutes of each it filled.
 
@@ -541,16 +541,16 @@ positions: if the datapack is not there it downloads the turbine metadata and th
 
 | Pair | Baseline | Power RMSE | Scored minutes | L−R RMSE | Scored blocks |
 |---|---|---|---|---|---|
-| T03 → T07 | copy upstream | 0.459 | 5,115 | 42.5 pp | 345 |
-| T03 → T07 | FLORIS example | 0.464 | 5,115 | 22.3 pp | 345 |
-| T11 → T14 | copy upstream | 0.411 | 10,469 | - | - |
-| T11 → T14 | FLORIS example | 0.325 | 10,469 | - | - |
-| T07 → T04 | copy upstream | 0.413 | 1,878 | - | - |
-| T07 → T04 | FLORIS example | 0.311 | 1,878 | - | - |
+| T03 → T07 | copy upstream | 0.414 | 11,634 | 38.8 pp | 847 |
+| T03 → T07 | FLORIS example | 0.415 | 11,634 | 23.5 pp | 847 |
+| T11 → T14 | copy upstream | 0.396 | 13,912 | - | - |
+| T11 → T14 | FLORIS example | 0.325 | 13,912 | - | - |
+| T07 → T04 | copy upstream | 0.361 | 2,605 | - | - |
+| T07 → T04 | FLORIS example | 0.280 | 2,605 | - | - |
 
 These are the RMSE terms before they are divided by 0.4 and 20 (pp is percentage points). The FLORIS example is
 better than the copy on T11 → T14, T07 → T04 and L−R, where the copy has no left-right difference at all. On
-T03 → T07 power the two are level. The scored window, 206° to 222°, runs from full wake to no wake: towards 222°
+T03 → T07 power the two are level. The scored window, 194° to 224°, spans the wake: towards 224°
 T07 is out of T03's wake and in the training data makes as much power as T03 or more, so the wind at the two
 turbines differs by more than the wake. A model of the T03 wake alone does not hold that difference, and it is
 worth modelling.
@@ -560,8 +560,8 @@ FLORIS example is run on every minute of a block and averaged to 10 minutes:
 
 | Pair | Baseline | 10-minute power RMSE | Scored blocks |
 |---|---|---|---|
-| T07 → T08 | copy upstream | 0.409 | 545 |
-| T07 → T08 | FLORIS example | 0.215 | 545 |
+| T07 → T08 | copy upstream | 0.403 | 657 |
+| T07 → T08 | FLORIS example | 0.199 | 657 |
 
 This is not comparable with the per-minute RMSE of the other pairs: 10-minute means are smoother than minutes.
 

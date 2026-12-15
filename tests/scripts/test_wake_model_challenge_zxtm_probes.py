@@ -15,9 +15,9 @@ from scripts.wake_model_challenge_2026.zxtm_probes import modelled_los_minutes
 def _minute(*, wd: float, lidar_yaw_pos: float, up_yaw_pos: float = 270.0) -> pd.DataFrame:
     return pd.DataFrame(
         {
-            "ws_raw": [8.0],
-            "wd": [wd],
-            "ti": [0.08],
+            "upstream_nacelle_wind_speed_ms": [8.0],
+            "upstream_consensus_wind_direction_deg": [wd],
+            "upstream_nacelle_ti": [0.08],
             "down_yaw_position": [lidar_yaw_pos],
             "up_yaw_misalignment": yaw_misalignment(yaw_pos=pd.Series([up_yaw_pos]), wd=pd.Series([wd])).to_numpy(),
         },
@@ -74,15 +74,17 @@ def _los_one_floris_run_per_minute(
     for i, (timestamp, row) in enumerate(df.iterrows()):
         fmodel.set(
             wind_data=TimeSeries(
-                wind_directions=np.array([row["wd"]]),
-                wind_speeds=np.array([k * max(row["ws_raw"], 0.0)]),
-                turbulence_intensities=np.clip([row["ti"]], *FLORIS_TI_RANGE),
+                wind_directions=np.array([row["upstream_consensus_wind_direction_deg"]]),
+                wind_speeds=np.array([k * max(row["upstream_nacelle_wind_speed_ms"], 0.0)]),
+                turbulence_intensities=np.clip([row["upstream_nacelle_ti"]], *FLORIS_TI_RANGE),
             ),
             yaw_angles=yaw[i : i + 1],
         )
         points = probe_points(rotor_x=rotor_x, rotor_y=rotor_y, yaw_pos_deg=row["down_yaw_position"])
         u = fmodel.sample_flow_at_points(points["x"].to_numpy(), points["y"].to_numpy(), points["z"].to_numpy())[0]
-        rows[timestamp] = pd.Series(los_magnitude(u=u, wd_deg=row["wd"], points=points), index=points.index)
+        rows[timestamp] = pd.Series(
+            los_magnitude(u=u, wd_deg=row["upstream_consensus_wind_direction_deg"], points=points), index=points.index
+        )
     los = pd.concat(rows, axis=1).T
     los.index.name = df.index.name
     return los
@@ -96,9 +98,9 @@ def test_batched_minutes_give_the_same_los_as_one_floris_run_per_minute(batch_si
     turbine_names = ["up", "down"]
     df = pd.DataFrame(
         {
-            "ws_raw": [8.0, 6.5, 11.0, 9.0, -0.5, 7.0, 10.0],
-            "wd": [270.0, 262.0, 275.0, 268.0, 270.0, 281.0, 259.0],
-            "ti": [0.08, 0.01, 0.15, 0.4, 0.1, 0.06, 0.12],
+            "upstream_nacelle_wind_speed_ms": [8.0, 6.5, 11.0, 9.0, -0.5, 7.0, 10.0],
+            "upstream_consensus_wind_direction_deg": [270.0, 262.0, 275.0, 268.0, 270.0, 281.0, 259.0],
+            "upstream_nacelle_ti": [0.08, 0.01, 0.15, 0.4, 0.1, 0.06, 0.12],
             "down_yaw_position": [270.0, 265.0, 271.0, 280.0, 270.0, 276.0, 262.0],
             "up_yaw_misalignment": [0.0, -10.0, 12.0, 5.0, 0.0, -18.0, 3.0],
         },

@@ -128,7 +128,9 @@ def predict_pair(
     predictions = predictions.astype(float)
     predictions[DOWNSTREAM_POWER_COL] = power[pair.downstream].to_numpy()
     if pair.lidar:
-        lidar_df = minute_df.assign(**{f"{pair.downstream}_yaw_position": minute_df["wd"]})
+        lidar_df = minute_df.assign(
+            **{f"{pair.downstream}_yaw_position": minute_df["upstream_consensus_wind_direction_deg"]}
+        )
         los = modelled_los_minutes(
             fmodel, turbine_names=turbine_names, df=lidar_df, k=k, yaw_angles=yaw, lidar_wtg=pair.downstream
         )

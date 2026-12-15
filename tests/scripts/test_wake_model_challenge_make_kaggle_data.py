@@ -103,9 +103,9 @@ def test_ten_minute_table_adds_means_of_the_minute_table(monkeypatch: pytest.Mon
     index = pd.date_range(START, periods=20, freq="1min", name="timestamp_utc")
     minute_df = pd.DataFrame(
         {
-            "wd": 270.0,
-            "ws_raw": 8.0,
-            "ti": 0.1,
+            "upstream_consensus_wind_direction_deg": 270.0,
+            "upstream_nacelle_wind_speed_ms": 8.0,
+            "upstream_nacelle_ti": 0.1,
             "upstream_power_kW": 800.0,
             "upstream_yaw_misalignment_deg": [-10.0] * 10 + [float("nan")] + [2.0] * 9,
             "upstream_scored": True,
@@ -119,7 +119,7 @@ def test_ten_minute_table_adds_means_of_the_minute_table(monkeypatch: pytest.Mon
     ten_min = ten_minute_df(pair, minute_df=minute_df)
 
     assert ten_min["downstream_power_kW"].tolist() == [500.0, 600.0]
-    assert ten_min["ti"].tolist() == pytest.approx([0.1, 0.1])
+    assert ten_min["upstream_nacelle_ti"].tolist() == pytest.approx([0.1, 0.1])
     assert ten_min["upstream_yaw_misalignment_deg"].iloc[0] == -10.0
     assert pd.isna(ten_min["upstream_yaw_misalignment_deg"].iloc[1])
 

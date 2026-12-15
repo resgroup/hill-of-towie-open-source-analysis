@@ -9,8 +9,8 @@ scoring period at once. ``pair_minute_df`` names a training table's columns as t
 ``UPSTREAM_SCORED_COL``.
 
 A turbine operates normally in a minute when it makes power every second and is never known to be power limited:
-its power reduction flag ``PowerRed_PowerRed`` set, or ``ActLimit_Power`` below rated or, for the
-``HEADROOM_NORMAL_WTGS``, less than ``MIN_ACT_LIMIT_HEADROOM_KW`` above its power.
+its power reduction flag ``PowerRed_PowerRed`` set, or ``ActLimit_Power`` below rated. ``ActLimit_Power`` is not
+used for the ``POWER_RED_ONLY_WTGS``, where it follows the turbine's power.
 """
 
 import logging
@@ -24,14 +24,16 @@ from hot_open.circular_math import circ_mean_resample_degrees
 from hot_open.fastlog_helpers import load_hot_fl_data
 from hot_open.settings import get_filestore_dir
 from hot_open.wake_model_challenge.scoring import (
-    MIN_UPSTREAM_POWER_KW,
     PAIR_COL,
     PAIRS_BY_NAME,
     SCORING_PERIODS,
     TIMESTAMP_COL,
     UPSTREAM_NORMAL_COL,
     UPSTREAM_POWER_COL,
-    WS_RANGE_MS,
+    UPSTREAM_POWER_RANGE_KW,
+    UPSTREAM_TI_COL,
+    UPSTREAM_WD_COL,
+    UPSTREAM_WS_COL,
     TurbinePair,
 )
 
@@ -53,9 +55,8 @@ TI_WINDOW = pd.Timedelta(minutes=10)
 TI_MIN_SAMPLE_FRACTION = 0.9
 MAX_WD_GAP = pd.Timedelta(minutes=10)
 MISALIGNMENT_WD_WINDOW = pd.Timedelta(minutes=5)
-FREE_STREAM_COLS = ["ws_raw", "wd", "ti"]
-HEADROOM_NORMAL_WTGS = frozenset({"T11"})
-MIN_ACT_LIMIT_HEADROOM_KW = 50.0
+FREE_STREAM_COLS = [UPSTREAM_WS_COL, UPSTREAM_WD_COL, UPSTREAM_TI_COL]
+POWER_RED_ONLY_WTGS = frozenset({"T11"})
 POWER_FFILL_LIMIT_S = 5
 UPSTREAM_SCORED_COL = "upstream_scored"
 IN_PERIOD_COL = "in_period"
@@ -72,7 +73,7 @@ _ROLE_COLS = {
     "toggle_off": "toggle_off",
     "toggle_mean": "toggle_mean",
 }
-_UPSTREAM_SCORED_INPUT_COLS = ("wd", "ws_raw", UPSTREAM_NORMAL_COL, UPSTREAM_POWER_COL)
+_UPSTREAM_SCORED_INPUT_COLS = (UPSTREAM_WD_COL, UPSTREAM_NORMAL_COL, UPSTREAM_POWER_COL)
 NO_LEAD = pd.Timedelta(0)
 MAX_LEAD = pd.Timedelta(hours=1)
 MINUTE_TAGS = (POWER_COL, WS_COL, ACT_LIMIT_COL, POWER_RED_COL, WD_COL, YAW_POS_COL)
@@ -163,8 +164,8 @@ def make_minute_df(fl_df: pd.DataFrame, *, free_stream_wtg: str, wtgs: Sequence[
     fs = pd.DataFrame(fl_df[free_stream_wtg])
     minute_df = pd.DataFrame(
         {
-            "ws_raw": fs[WS_COL].resample(one_min).mean(),
-            "wd": fill_short_direction_gaps(
+            UPSTREAM_WS_COL: fs[WS_COL].resample(one_min).mean(),
+            UPSTREAM_WD_COL: fill_short_direction_gaps(
                 circ_mean_resample_degrees(fs[[WD_COL]], resample_timedelta=one_min)[WD_COL]
             ),
         }
@@ -172,7 +173,7 @@ def make_minute_df(fl_df: pd.DataFrame, *, free_stream_wtg: str, wtgs: Sequence[
     minute_df.attrs[FREE_STREAM_WTG_ATTR] = free_stream_wtg
     minute_midpoints = pd.DatetimeIndex(minute_df.index) + one_min / 2
     ti = rolling_turbulence_intensity(fs[WS_COL], at=minute_midpoints)
-    minute_df["ti"] = ti.to_numpy()
+    minute_df[UPSTREAM_TI_COL] = ti.to_numpy()
     for wtg in wtgs:
         d = pd.DataFrame(fl_df[wtg])
         smoothed_wd = rolling_circular_mean_degrees(d[WD_COL], window=MISALIGNMENT_WD_WINDOW)
@@ -197,13 +198,10 @@ def normal_minutes(wtg_fl_df: pd.DataFrame, *, wtg: str) -> pd.Series:
     ``wtg_fl_df`` is one turbine's 1 Hz fastlog with ``ActLimit_Power`` and ``PowerRed_PowerRed`` already
     forward-filled, as from ``load_period_fl_df``; a missing value of either counts as not limited.
     """
-    act_limit, power = wtg_fl_df[ACT_LIMIT_COL], wtg_fl_df[POWER_COL]
     limited = wtg_fl_df[POWER_RED_COL] > 0
-    if wtg in HEADROOM_NORMAL_WTGS:
-        limited |= act_limit - power < MIN_ACT_LIMIT_HEADROOM_KW
-    else:
-        limited |= act_limit < RATED_POWER_KW
-    normal = (power > 0) & ~limited
+    if wtg not in POWER_RED_ONLY_WTGS:
+        limited |= wtg_fl_df[ACT_LIMIT_COL] < RATED_POWER_KW
+    normal = (wtg_fl_df[POWER_COL] > 0) & ~limited
     return normal.resample(pd.Timedelta(minutes=1)).sum() == SECONDS_PER_MINUTE
 
 
@@ -385,14 +383,13 @@ def pair_minute_df(minute_df: pd.DataFrame, *, pair: TurbinePair) -> pd.DataFram
 def upstream_scored_minutes(minute_df: pd.DataFrame, *, pair: TurbinePair) -> pd.Series:
     """Return per minute whether it passes the upstream turbine's part of ``pair``'s scored-minute filter.
 
-    That is: direction in the pair's window, wind speed in ``WS_RANGE_MS``, normal operation and power above
-    ``MIN_UPSTREAM_POWER_KW``, from columns named as by ``pair_minute_df``. A missing value does not pass.
+    That is: direction in the pair's window, power in ``UPSTREAM_POWER_RANGE_KW`` and normal operation, from columns
+    named as by ``pair_minute_df``. A missing value does not pass.
     """
     return (
-        minute_df["wd"].between(*pair.wd_range_deg, inclusive="left")
-        & minute_df["ws_raw"].between(*WS_RANGE_MS, inclusive="left")
+        minute_df[UPSTREAM_WD_COL].between(*pair.wd_range_deg, inclusive="left")
         & minute_df[UPSTREAM_NORMAL_COL].astype("boolean").fillna(value=False).astype(bool)
-        & minute_df[UPSTREAM_POWER_COL].gt(MIN_UPSTREAM_POWER_KW)
+        & minute_df[UPSTREAM_POWER_COL].between(*UPSTREAM_POWER_RANGE_KW, inclusive="left")
     )
 
 

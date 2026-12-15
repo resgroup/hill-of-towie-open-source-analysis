@@ -13,7 +13,6 @@ from hot_open.wake_model_challenge.scoring import (
     LR_NORMALISER_PCT,
     MAX_ABS_POWER_ERROR,
     MIN_LIDAR_MINUTES_PER_BLOCK,
-    MIN_UPSTREAM_POWER_KW,
     PAIR_COL,
     PAIRS,
     PAIRS_BY_NAME,
@@ -27,12 +26,12 @@ from hot_open.wake_model_challenge.scoring import (
     TRUTH_COLS,
     UPSTREAM_NORMAL_COL,
     UPSTREAM_POWER_COL,
+    UPSTREAM_POWER_RANGE_KW,
     UPSTREAM_SCORED_MINUTES_COL,
     UPSTREAM_WD_COL,
     UPSTREAM_WS_COL,
     UPSTREAM_WTGS,
     VALUE_COLS,
-    WS_RANGE_MS,
     lidar_block_means,
     overall_score,
     read_submission,
@@ -106,6 +105,16 @@ def test_pairs_cover_three_upstream_turbines_and_four_downstream_turbines() -> N
         "T11->T14": 3,
         "T07->T08": 1,
         "T07->T04": 2,
+    }
+
+
+def test_scored_windows_are_fifteen_degrees_either_side_of_the_bearing() -> None:
+    """The scored wind direction windows are geometric: the pair's bearing +/- 15 degrees, as published."""
+    assert {pair.name: pair.wd_range_deg for pair in PAIRS} == {
+        "T03->T07": (194.0, 224.0),
+        "T11->T14": (223.0, 253.0),
+        "T07->T08": (261.0, 291.0),
+        "T07->T04": (312.0, 342.0),
     }
 
 
@@ -269,13 +278,13 @@ def _edge_cases() -> list[tuple[str, str, object, bool]]:
     return [
         *cases,
         (LIDAR_PAIR, UPSTREAM_WD_COL, np.nan, False),
-        (LIDAR_PAIR, UPSTREAM_WS_COL, WS_RANGE_MS[0], True),
-        (LIDAR_PAIR, UPSTREAM_WS_COL, WS_RANGE_MS[0] - 1e-6, False),
-        (LIDAR_PAIR, UPSTREAM_WS_COL, WS_RANGE_MS[1] - 1e-6, True),
-        (LIDAR_PAIR, UPSTREAM_WS_COL, WS_RANGE_MS[1], False),
-        (LIDAR_PAIR, UPSTREAM_WS_COL, np.nan, False),
-        (LIDAR_PAIR, UPSTREAM_POWER_COL, MIN_UPSTREAM_POWER_KW, False),
-        (LIDAR_PAIR, UPSTREAM_POWER_COL, MIN_UPSTREAM_POWER_KW + 1e-6, True),
+        (LIDAR_PAIR, UPSTREAM_POWER_COL, UPSTREAM_POWER_RANGE_KW[0], True),
+        (LIDAR_PAIR, UPSTREAM_POWER_COL, UPSTREAM_POWER_RANGE_KW[0] - 1e-6, False),
+        (LIDAR_PAIR, UPSTREAM_POWER_COL, UPSTREAM_POWER_RANGE_KW[1] - 1e-6, True),
+        (LIDAR_PAIR, UPSTREAM_POWER_COL, UPSTREAM_POWER_RANGE_KW[1], False),
+        (LIDAR_PAIR, UPSTREAM_POWER_COL, np.nan, False),
+        (LIDAR_PAIR, UPSTREAM_WS_COL, 3.0, True),
+        (LIDAR_PAIR, UPSTREAM_WS_COL, np.nan, True),
         (LIDAR_PAIR, UPSTREAM_NORMAL_COL, False, False),
         (LIDAR_PAIR, UPSTREAM_NORMAL_COL, pd.NA, False),
         (LIDAR_PAIR, DOWNSTREAM_NORMAL_COL, False, False),
@@ -286,7 +295,7 @@ def _edge_cases() -> list[tuple[str, str, object, bool]]:
 
 @pytest.mark.parametrize(("pair", "col", "value", "scored"), _edge_cases())
 def test_scored_minutes_window_edges(pair: str, col: str, value: object, *, scored: bool) -> None:
-    """Direction (per pair) and speed windows are [lo, hi); upstream power must exceed its minimum.
+    """Direction (per pair) and upstream power windows are [lo, hi); the upstream wind speed is not used.
 
     Missing values never count.
     """
@@ -407,13 +416,13 @@ def test_t07_term_pools_both_of_its_downstream_turbines() -> None:
 
 
 def test_unscored_minutes_do_not_count() -> None:
-    """Minutes outside the speed window, or missing LOS, don't count however wrong the prediction."""
+    """Minutes outside the upstream power range, or missing LOS, don't count however wrong the prediction."""
     truth = _truth()
     lidar = truth[PAIR_COL].eq(LIDAR_PAIR)
     unscored = truth.index[~lidar][::2]
-    truth.loc[unscored, UPSTREAM_WS_COL] = 3.0
+    truth.loc[unscored, UPSTREAM_POWER_COL] = 100.0
     lidar_rows = truth.index[lidar]
-    truth.loc[lidar_rows[1::10], UPSTREAM_WS_COL] = 3.0
+    truth.loc[lidar_rows[1::10], UPSTREAM_POWER_COL] = 100.0
     truth.loc[lidar_rows[2::10], list(LOS_COLS)] = np.nan
     values = _values(truth)
     values.loc[unscored, DOWNSTREAM_POWER_COL] = 1e6
@@ -450,7 +459,7 @@ def test_lr_is_scored_on_block_means_of_l_and_r() -> None:
 def test_lr_block_averages_only_its_lidar_scored_minutes() -> None:
     """A wrong prediction in a block's unscored minute leaves the block's L-R error unchanged."""
     truth = _lidar_block_truth()
-    truth.loc[truth.index[0], UPSTREAM_WS_COL] = 3.0
+    truth.loc[truth.index[0], UPSTREAM_POWER_COL] = 100.0
     truth.loc[truth.index[1], RIGHT_LOS_COL] = np.nan
     predictions = _training_predictions(truth)
     predictions[[LEFT_LOS_COL, RIGHT_LOS_COL]] = [11.0, 9.0]
@@ -724,7 +733,7 @@ def test_score_training_rejects_a_negative_los_speed_on_a_scored_minute() -> Non
 def test_score_training_raises_when_nothing_is_scored() -> None:
     """A period with no scored minute must not return an empty result that looks like a perfect one."""
     truth = _training_truth()
-    truth[UPSTREAM_WS_COL] = 3.0
+    truth[UPSTREAM_POWER_COL] = 100.0
 
     with pytest.raises(ValueError, match="no scored minutes"):
         score_training(_training_predictions(truth), truth=truth)

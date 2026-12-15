@@ -85,8 +85,8 @@ def copy_upstream_predictions(minutes: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(
         {
             DOWNSTREAM_POWER_COL: minutes[UPSTREAM_POWER_COL],
-            LEFT_LOS_COL: minutes["ws_raw"],
-            RIGHT_LOS_COL: minutes["ws_raw"],
+            LEFT_LOS_COL: minutes["upstream_nacelle_wind_speed_ms"],
+            RIGHT_LOS_COL: minutes["upstream_nacelle_wind_speed_ms"],
         }
     )
 
@@ -129,7 +129,7 @@ def floris_predictions(
     power = run_floris_minutes(fmodel, turbine_names=turbine_names, df=df, k=k, yaw_angles=yaw)
     predictions.loc[df.index, DOWNSTREAM_POWER_COL] = power[pair.downstream].to_numpy()
     if pair.lidar:
-        lidar_df = df.assign(**{f"{pair.downstream}_yaw_position": df["wd"]})
+        lidar_df = df.assign(**{f"{pair.downstream}_yaw_position": df["upstream_consensus_wind_direction_deg"]})
         los = modelled_los_minutes(
             fmodel, turbine_names=turbine_names, df=lidar_df, k=k, yaw_angles=yaw, lidar_wtg=pair.downstream
         )

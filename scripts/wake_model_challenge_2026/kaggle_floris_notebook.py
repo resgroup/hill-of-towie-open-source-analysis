@@ -435,3 +435,5 @@ result[result["pair"].str.endswith("T07")].head()
 # - tune the wake recovery and deflection parameters to the training data, or try FLORIS's other wake models
 # - model the difference in wind between the two turbines that is not caused by the wake (terrain effect)
 # - use the ZXTM and ZX300 LiDAR data to describe the inflow, where available
+# - use the ZXTM's other wind speeds — other heights and ranges, not just the two scored beams at hub height — to
+#   check or fit the wake model's shape

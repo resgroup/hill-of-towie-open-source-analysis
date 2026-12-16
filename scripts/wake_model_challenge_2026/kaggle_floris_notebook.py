@@ -3,7 +3,9 @@
 #
 # In this notebook we'll make a submission with [FLORIS](https://github.com/NatLabRockies/floris), an open source
 # engineering wake model. It is a starting point for your own wake model: the wake parameters are FLORIS defaults and
-# nothing is tuned to Hill of Towie yet.
+# nothing is tuned to Hill of Towie yet. Its submission is on the
+# [leaderboard](https://www.kaggle.com/competitions/wakes-in-the-wild/leaderboard) as the benchmark
+# `floris_worked_example.csv`.
 #
 # We only use data that every participant has: the public training data and, for the scoring periods, the upstream
 # turbine's data.
@@ -411,7 +413,8 @@ inputs[("T03->T07", first)][[*FREE_STREAM_COLS, "upstream_power_kW"]].head()
 # ## 6. Write the submission
 #
 # We put the predictions into the rows of the sample submission and write `submission.csv`, which is the file to
-# submit.
+# submit. It is the same file as the benchmark `floris_worked_example.csv` on the
+# [leaderboard](https://www.kaggle.com/competitions/wakes-in-the-wild/leaderboard).
 
 # %%
 sample = pd.read_csv(data_dir / "sample_submission.csv")

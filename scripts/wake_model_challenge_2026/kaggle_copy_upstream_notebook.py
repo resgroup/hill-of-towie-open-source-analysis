@@ -3,7 +3,9 @@
 #
 # In this notebook we'll take a first look at the data, then make the simplest valid submission: the downstream
 # turbine makes the same power as the upstream turbine, and both ZXTM LOS speeds equal the upstream turbine's nacelle
-# wind speed. There is no wake in it, so it is a baseline to beat rather than a model.
+# wind speed. There is no wake in it, so it is a baseline to beat rather than a model. Its submission is on the
+# [leaderboard](https://www.kaggle.com/competitions/wakes-in-the-wild/leaderboard) as the benchmark
+# `copy_upstream_baseline.csv`.
 #
 # Notebook contents:
 # 1. Load the files
@@ -408,7 +410,12 @@ plt.show()
 # ## 7. Write the submission
 #
 # We fill the rows of the sample submission from `test.parquet` and write `submission.csv`, which is the file to
-# submit. To go further, replace the copy with a wake model: the FLORIS worked example notebook is one way to start.
+# submit. It is the same file as the benchmark `copy_upstream_baseline.csv` on the
+# [leaderboard](https://www.kaggle.com/competitions/wakes-in-the-wild/leaderboard).
+#
+# To go further, replace the copy with a wake model: the
+# [FLORIS worked example notebook](https://www.kaggle.com/code/alexclerc/wakes-in-the-wild-floris) is one way to
+# start.
 
 # %%
 sample = pd.read_csv(competition_file("sample_submission.csv"))

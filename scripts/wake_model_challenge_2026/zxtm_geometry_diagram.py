@@ -17,6 +17,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from hot_open.settings import get_out_dir
+from hot_open.wake_model_challenge.zxtm import HALF_ANGLE_DEG, LIDAR_BEHIND_ROTOR_M, LOS_RANGE_M
 from scripts.logger import setup_logger
 
 logger = logging.getLogger(__name__)
@@ -24,11 +25,7 @@ logger = logging.getLogger(__name__)
 SPACING_M = 389.0
 ROTOR_DIAMETER_M = 82.0
 BEARING_ALIGN_DEG = 209.0  # T03's bearing from T07; also T07's facing (upwind) axis
-RANGE_M = 126.0
-HALF_ANGLE_DEG = 15.0
-# the optical head sits a little behind the rotor plane (downwind of T07's hub); drawn well off scale here
-# purely so the beams, arc and dimension lines don't all converge on exactly the same point as the hub dot
-HEAD_OFFSET_M = 16.0
+RANGE_M = LOS_RANGE_M  # distance along the cone axis from the optical head
 
 
 def bearing_vector(bearing_deg: float) -> np.ndarray:
@@ -58,9 +55,11 @@ def build_figure() -> plt.Figure:
     t03, t07 = rotate(t03), rotate(t07)
     left_f, right_f = rotate(left_axis), rotate(right_axis)
 
-    apex = t07 + HEAD_OFFSET_M * np.array([1.0, 0.0])
-    left_end = apex + RANGE_M * left_f
-    right_end = apex + RANGE_M * right_f
+    # the optical head is just behind the rotor plane; the range is along the cone axis, so a beam is longer
+    apex = t07 + LIDAR_BEHIND_ROTOR_M * np.array([1.0, 0.0])
+    beam_length = RANGE_M / np.cos(np.radians(HALF_ANGLE_DEG))
+    left_end = apex + beam_length * left_f
+    right_end = apex + beam_length * right_f
 
     fig, ax = plt.subplots(figsize=(11, 6.5))
     plt.rcParams.update({"font.size": 12, "font.family": "DejaVu Sans"})
@@ -81,7 +80,7 @@ def build_figure() -> plt.Figure:
     ax.text(
         (t03[0] + t07[0]) / 2,
         wind_y + 8,
-        f"wind blows this way (direction {BEARING_ALIGN_DEG:.0f}°, from T03 towards T07)",
+        f"wind direction {BEARING_ALIGN_DEG:.0f}°: the wind blows from T03 towards T07",
         ha="center",
         va="bottom",
         fontsize=11,
@@ -105,7 +104,7 @@ def build_figure() -> plt.Figure:
         ax.text(pos[0], dy, name, ha="center", va=va, fontsize=12, fontweight="bold")
 
     # spacing dimension line (well clear of the turbine name labels)
-    dim_y = -112
+    dim_y = -135
     ax.annotate("", xy=(t07[0], dim_y), xytext=(t03[0], dim_y), arrowprops={"arrowstyle": "<->", "color": "0.4"})
     ax.text(
         (t03[0] + t07[0]) / 2,
@@ -136,7 +135,7 @@ def build_figure() -> plt.Figure:
     )
 
     # half-angle arc, close to the apex only (keeps the picture to the two measured beams, not the whole cone)
-    arc_r = 30
+    arc_r = 62
     arc = mpatches.Arc(
         apex,
         2 * arc_r,
@@ -148,11 +147,13 @@ def build_figure() -> plt.Figure:
         linewidth=1.5,
     )
     ax.add_patch(arc)
-    ax.plot([apex[0], apex[0] - arc_r - 55], [apex[1], apex[1]], ":", color="0.55", linewidth=1)  # axis reference
+    ax.plot([apex[0], apex[0] - RANGE_M], [apex[1], apex[1]], ":", color="0.45", linewidth=1.2)  # cone axis
+    # the scan circle at this range, seen edge-on
+    ax.plot([left_end[0], right_end[0]], [left_end[1], right_end[1]], "--", color="0.45", linewidth=1.2)
     mid_angle = np.radians(180 - HALF_ANGLE_DEG / 2)
     ax.text(
-        apex[0] + (arc_r + 13) * np.cos(mid_angle),
-        apex[1] + (arc_r + 13) * np.sin(mid_angle) - 6,
+        apex[0] + (arc_r + 14) * np.cos(mid_angle),
+        apex[1] + (arc_r + 14) * np.sin(mid_angle),
         f"{HALF_ANGLE_DEG:.0f}°",
         ha="center",
         va="center",
@@ -163,28 +164,27 @@ def build_figure() -> plt.Figure:
     # the two measured beams at 126 m range, solid and emphasised
     ax.plot([apex[0], left_end[0]], [apex[1], left_end[1]], "-", color="tab:red", linewidth=2.4, zorder=5)
     ax.plot([apex[0], right_end[0]], [apex[1], right_end[1]], "-", color="tab:green", linewidth=2.4, zorder=5)
-    ax.plot(*apex, "o", color="0.3", markersize=5, zorder=6)
     ax.plot(*left_end, "o", color="tab:red", markersize=6, zorder=6)
     ax.plot(*right_end, "o", color="tab:green", markersize=6, zorder=6)
 
     ax.text(left_end[0] - 8, left_end[1] - 14, "Left beam", ha="right", va="top", fontsize=11, color="tab:red")
     ax.text(right_end[0] - 8, right_end[1] + 14, "Right beam", ha="right", va="bottom", fontsize=11, color="tab:green")
 
-    # range label, along the axis reference, clear of both beams
-    ax.text(apex[0] - arc_r - 85, 8, f"{RANGE_M:.0f} m range", ha="center", va="bottom", fontsize=10, color="0.35")
+    # range label, under the cone axis it is measured along, clear of both beams
+    ax.text(apex[0] - 88, -3, f"{RANGE_M:.0f} m range", ha="center", va="top", fontsize=10, color="0.3")
 
     # LOS definition callout
     ax.annotate(
-        "LOS (line-of-sight) speed =\nthe wind speed measured along\nthis line only (one number,\n"
-        "never negative — not the full wind vector)",
-        xy=(left_end[0] + (apex[0] - left_end[0]) * 0.4, left_end[1] + (apex[1] - left_end[1]) * 0.4),
-        xytext=(60, -155),
+        "LOS (line-of-sight) speed:\nthe wind speed along the beam\n(one number, never negative,\n"
+        "not the full wind vector)",
+        xy=(left_end[0] + (apex[0] - left_end[0]) * 0.3, left_end[1] + (apex[1] - left_end[1]) * 0.3),
+        xytext=(150, -68),
         ha="center",
         va="top",
         fontsize=10,
         color="0.15",
         bbox={"boxstyle": "round,pad=0.4", "facecolor": "white", "edgecolor": "0.6"},
-        arrowprops={"arrowstyle": "->", "color": "0.3"},
+        arrowprops={"arrowstyle": "->", "color": "0.3", "relpos": (1.0, 0.5)},
     )
 
     # rule callout: which beam sees the wake, and the Left/Right viewing convention
@@ -204,7 +204,7 @@ def build_figure() -> plt.Figure:
     # ZXTM label, pointing at the optical head (apex), clear of the D arrow and the hub dot
     ax.annotate(
         "ZXTM LiDAR on\nT07's nacelle",
-        xy=apex,
+        xy=(apex[0] + 3, -3),
         xytext=(apex[0] + 45, -70),
         ha="left",
         va="top",
@@ -217,7 +217,7 @@ def build_figure() -> plt.Figure:
     ax.set_aspect("equal")
     ax.axis("off")
     ax.set_title(
-        "The ZXTM LiDAR on T07: looking upwind into T03's wake (bird's eye view, not to scale in height)",
+        "The ZXTM LiDAR on T07: looking upwind into T03's wake (bird's eye view, to scale)",
         fontsize=12.5,
         pad=14,
     )

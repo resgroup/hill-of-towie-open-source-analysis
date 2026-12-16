@@ -132,12 +132,17 @@ fastlog_dirs = [data_dir / "scoring_day_inputs" / "turbine_fastlog" / "Filestore
 # %% [markdown]
 # ## 2. The wind farm and the four pairs
 #
-# Turbine positions come from the open dataset's metadata, which is downloaded from Zenodo. The table has each pair's
-# bearing, spacing and scored wind direction window. In the map each arrow points from an upstream turbine to the
-# downstream turbine in its wake.
+# Turbine positions come from the open dataset's metadata. `unpack_local_meta_data` downloads it from Zenodo, as it does
+# every file of the open dataset; if Zenodo refuses, we use the copy in the competition data,
+# `Hill_of_Towie_turbine_metadata.csv`. The table has each pair's bearing, spacing and scored wind direction window. In
+# the map each arrow points from an upstream turbine to the downstream turbine in its wake.
 
 # %%
-metadata_df = unpack_local_meta_data()
+try:
+    metadata_df = unpack_local_meta_data()
+except OSError as err:  # requests' errors are OSErrors
+    print(f"Zenodo download failed ({err}); using the competition data's copy")
+    metadata_df = unpack_local_meta_data(data_dir=data_dir)
 xy = turbine_xy(metadata_df)
 pair_table = pd.DataFrame(
     [

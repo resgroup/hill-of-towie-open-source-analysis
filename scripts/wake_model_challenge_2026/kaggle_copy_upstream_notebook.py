@@ -3,7 +3,7 @@
 #
 # In this notebook we'll take a first look at the data, then make the simplest valid submission: the downstream
 # turbine makes the same power as the upstream turbine, and both ZXTM LOS speeds equal the upstream turbine's nacelle
-# wind speed. There is no wake in it, so it is a floor to beat rather than a model.
+# wind speed. There is no wake in it, so it is a baseline to beat rather than a model.
 #
 # Notebook contents:
 # 1. Load the files
@@ -230,13 +230,25 @@ plt.show()
 # %% [markdown]
 # The number of scored minutes in the training data, per pair:
 
+
 # %%
+def mean_abs_misalignment(table, toggle_col):
+    rows = table["upstream_scored"] & table[toggle_col]
+    return table.loc[rows, "upstream_yaw_misalignment_deg"].abs().mean()
+
+
 summary = pd.DataFrame(
     {
         pair: {
             "minutes": len(table),
             "upstream_scored": int(table["upstream_scored"].sum()),
-            "controlled (of those)": int((table["upstream_scored"] & table["upstream_toggle_on"]).sum()),
+            "toggle on (of those)": int((table["upstream_scored"] & table["upstream_toggle_on"]).sum()),
+            # >1 deg: toggling changes a steering turbine's mean |misalignment| by several degrees, far more
+            # than ordinary yaw-tracking noise (a few tenths of a degree either way).
+            "upwind can steer": int(
+                mean_abs_misalignment(table, "upstream_toggle_on") - mean_abs_misalignment(table, "upstream_toggle_off")
+                > 1.0
+            ),
             "mean power ratio": float(
                 (table["downstream_power_kW"] / table["upstream_power_kW"])[
                     table["upstream_scored"] & table["downstream_normal"].astype("boolean").fillna(value=False)
@@ -245,7 +257,7 @@ summary = pd.DataFrame(
         }
         for pair, table in train.items()
     }
-).T.astype({"minutes": int, "upstream_scored": int, "controlled (of those)": int})
+).T.astype({"minutes": int, "upstream_scored": int, "toggle on (of those)": int, "upwind can steer": int})
 summary.round(3)
 
 # %% [markdown]
@@ -300,8 +312,8 @@ plt.show()
 # the wake covers one beam and not the other: in the baseline minutes it is strongly positive a few degrees below the
 # bearing, strongly negative a few degrees above it, and changes sign close to the bearing. T03's yaw offsets push
 # the wake further the way it already leans, partly off the ZXTM's scan circle, whose radius at 126 m (about 34 m) is
-# smaller than T07's rotor radius (41 m). The beam on the wake's side then sees more wind while the other beam does
-# not change, so the difference shrinks.
+# smaller than T07's rotor radius (41 m). The beam on the wake's side then sees more wind, and the other beam changes
+# less, so the difference shrinks.
 #
 # The plots below show this for each beam: its LOS speed divided by T03's nacelle wind speed. In the controlled
 # minutes the dip on the wake's side is shallower. T03's nacelle wind speed is about the same in both, so the change is

@@ -1,7 +1,7 @@
 """The simplest valid submission: the downstream turbine does what the upstream turbine does.
 
 Every minute's downstream power is the upstream turbine's power in that minute, and both ZXTM LOS speeds are the
-upstream turbine's nacelle wind speed. There is no wake in it, so it is a format check and a floor to beat, not a
+upstream turbine's nacelle wind speed. There is no wake in it, so it is a format check and a baseline to beat, not a
 model. It needs only the installed package (``pip install hot-open``), not a clone of the repository:
 
     python copy_upstream_submission.py --fastlog-dir "<scoring inputs>/turbine_fastlog/Filestore"

@@ -3,7 +3,7 @@
 #
 # In this notebook we'll take a first look at the data, then make the simplest valid submission: the downstream
 # turbine makes the same power as the upstream turbine, and both ZXTM LOS speeds equal the upstream turbine's nacelle
-# wind speed. There is no wake in it, so it is a floor to beat rather than a model.
+# wind speed. There is no wake in it, so it is a baseline to beat rather than a model.
 #
 # Notebook contents:
 # 1. Load the files
